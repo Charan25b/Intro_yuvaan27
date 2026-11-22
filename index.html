@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YUVAAN '27 — The Multiverse Awakens | IIIT Guwahati</title>
+    
+    <!-- Google Fonts: Bangers (Comic Headers) & Space Grotesk (UI Controls) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bangers&family=Space+Grotesk:wght@500;700;900&display=swap"
+      rel="stylesheet"
+    />
+
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- Full-viewport Fixed WebGL Canvas -->
+    <canvas id="webgl-canvas"></canvas>
+
+    <!-- Scroll Spacer Container for Lenis / Scroll tracking -->
+    <div id="scroll-track"></div>
+
+    <!-- Fixed Comic-Con HUD Overlay -->
+    <div id="comic-hud" class="comic-hud" aria-label="Comic HUD Overlay">
+      <!-- Top Left: Minimal Comic Issue Tag -->
+      <div class="hud-top-left">
+        <div class="issue-tag">
+          <span class="tag-accent">YUVAAN '27</span>
+          <span class="tag-divider">//</span>
+          <span class="tag-sub">ISSUE #27 // IIITG</span>
+        </div>
+      </div>
+
+      <!-- Top Right: Skip Intro Button -->
+      <div class="hud-top-right">
+        <button id="skip-btn" class="comic-btn skip-btn" type="button" aria-label="Skip comic intro">
+          SKIP INTRO »
+        </button>
+      </div>
+
+      <!-- Bottom Left: Dynamic Chapter/Spread Badge -->
+      <div class="hud-bottom-left">
+        <div id="chapter-badge" class="chapter-badge">
+          <span class="badge-label">CHAPTER</span>
+          <span id="chapter-name" class="badge-title">COVER</span>
+        </div>
+      </div>
+
+      <!-- Bottom Center: Scroll Prompt with Bounce Animation -->
+      <div class="hud-bottom-center">
+        <div id="scroll-hint" class="scroll-hint">
+          <span class="hint-text">SCROLL TO ENTER THE STORY</span>
+          <span class="hint-arrow">↓</span>
+        </div>
+      </div>
+
+      <!-- Center Final CTA — in-world projected button -->
+      <div id="cta-overlay" class="cta-overlay" aria-hidden="true">
+        <!-- Screen-reader accessible text (hidden visually) -->
+        <h2 class="sr-only">THE PORTAL IS OPEN!</h2>
+        <p class="sr-only">
+          The multiverse has aligned. Step past the panels into three days of pure cultural and technical chaos.
+        </p>
+        <button id="enter-chaos-btn" class="comic-btn enter-btn" type="button"
+                aria-label="Enter the Chaos — Proceed to Yuvaan 27 main website">
+          ENTER THE CHAOS
+        </button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
