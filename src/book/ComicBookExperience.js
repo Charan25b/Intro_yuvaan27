@@ -66,6 +66,7 @@ const CONFIG = {
     toneMapping: 'ACES',
     exposure: 1.0,
     pagesToneMapped: false,
+    coverGloss: true,
     maxDPR: 2,
     maxDPRMobile: 1.5,
   },
@@ -179,6 +180,28 @@ export class ComicBookExperience {
     // Dirty flags
     this._leafPrev = [0, 0, 0, 0];
 
+    // Page-turn tactile juice & camera settle
+    this._turnEnergy = 0;
+    this._lastTurnEnergyCss = -1;
+    this._keyLightPulseTimer = 0;
+    this._settleTimer = 0;
+    this._settleAmp = 0;
+    this._settleOffset = 0;
+    this._turnTrackingReady = false;
+    this._prevLeafT = [0, 0, 0, 0];
+
+    // Desktop pointer parallax
+    this._hasFinePointer = window.matchMedia('(pointer: fine)').matches;
+    this._targetParallaxAzim = 0;
+    this._targetParallaxElev = 0;
+    this._currentParallaxAzim = 0;
+    this._currentParallaxElev = 0;
+    this._onPointerMove = null;
+
+    // Cached canvas rect & window resize listener
+    this._canvasRect = null;
+    this._onWindowResize = null;
+
     // CTA overlay element ref
     this._ctaOverlayEl = document.getElementById('cta-overlay');
 
@@ -191,6 +214,7 @@ export class ComicBookExperience {
     this._initEnvironment();
     this._initScroll();
     this._initResize();
+    this._initParallax();
     this._initContextHandlers();
 
     if (import.meta.env.DEV) {
@@ -293,6 +317,8 @@ export class ComicBookExperience {
     this._leafGeometries = [];
     this._leafMaterials = [];
 
+    const xThresh = 0.14 * W;
+
     for (let i = 0; i < N; i++) {
       const group = new THREE.Group();
       group.position.set(0, 0, (N - i) * stackGap);
@@ -305,14 +331,49 @@ export class ComicBookExperience {
       const origPos = new Float32Array(posArr.length);
       origPos.set(posArr);
 
-      // Front face
+      // Gutter Crease Shadow: build one color BufferAttribute per leaf geometry
+      // luminance 0.56 at x = 0 rising via smoothstep to 1.0 at x >= 0.14 * W
+      const vCount = geom.attributes.position.count;
+      const colorArr = new Float32Array(vCount * 3);
+      for (let v = 0; v < vCount; v++) {
+        const vx = geom.attributes.position.getX(v);
+        const t = Math.max(0, Math.min(1, vx / xThresh));
+        const s = t * t * (3 - 2 * t);
+        const lum = 0.56 + (1.0 - 0.56) * s;
+        colorArr[v * 3]     = lum;
+        colorArr[v * 3 + 1] = lum;
+        colorArr[v * 3 + 2] = lum;
+      }
+      const colorAttr = new THREE.BufferAttribute(colorArr, 3);
+      geom.setAttribute('color', colorAttr);
+
+      // Back face geometry — shared color & position attributes, mirrored UVs
+      const backGeom = new THREE.BufferGeometry();
+      backGeom.setIndex(geom.getIndex());
+      backGeom.setAttribute('position', geom.attributes.position);
+      backGeom.setAttribute('normal', geom.attributes.normal);
+      backGeom.setAttribute('color', colorAttr); // Shared!
+
+      const srcUV = geom.attributes.uv;
+      const mirroredUV = new Float32Array(srcUV.array.length);
+      for (let u = 0; u < srcUV.count; u++) {
+        mirroredUV[u * 2] = 1 - srcUV.getX(u);
+        mirroredUV[u * 2 + 1] = srcUV.getY(u);
+      }
+      backGeom.setAttribute('uv', new THREE.BufferAttribute(mirroredUV, 2));
+
+      // Front face material — Leaf 0 coverFront upgraded to MeshPhysicalMaterial if coverGloss enabled
       const frontTex = this.textures[faceKeys[i][0]];
-      const frontMat = new THREE.MeshStandardMaterial({
+      const isCoverGloss = (CONFIG.render.coverGloss !== false) && (i === 0);
+      const FrontMatClass = isCoverGloss ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+      const frontMat = new FrontMatClass({
         map: frontTex || null,
         emissiveMap: frontTex || null,
         emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: CONFIG.material.emissiveIntensity,
-        roughness: CONFIG.material.roughness,
+        emissiveIntensity: isCoverGloss ? 0.16 : CONFIG.material.emissiveIntensity,
+        roughness: isCoverGloss ? 0.42 : CONFIG.material.roughness,
+        ...(isCoverGloss ? { clearcoat: 0.35, clearcoatRoughness: 0.25 } : {}),
+        vertexColors: true,
         side: THREE.FrontSide,
         shadowSide: THREE.DoubleSide,
         toneMapped: CONFIG.render.pagesToneMapped,
@@ -325,20 +386,7 @@ export class ComicBookExperience {
       frontMesh.frustumCulled = false;
       group.add(frontMesh);
 
-      // Back face — mirrored UVs
-      const backGeom = new THREE.BufferGeometry();
-      backGeom.setIndex(geom.getIndex());
-      backGeom.setAttribute('position', geom.attributes.position);
-      backGeom.setAttribute('normal', geom.attributes.normal);
-
-      const srcUV = geom.attributes.uv;
-      const mirroredUV = new Float32Array(srcUV.array.length);
-      for (let u = 0; u < srcUV.count; u++) {
-        mirroredUV[u * 2] = 1 - srcUV.getX(u);
-        mirroredUV[u * 2 + 1] = srcUV.getY(u);
-      }
-      backGeom.setAttribute('uv', new THREE.BufferAttribute(mirroredUV, 2));
-
+      // Back face material
       const backTex = this.textures[faceKeys[i][1]];
       const backMat = new THREE.MeshStandardMaterial({
         map: backTex || null,
@@ -346,6 +394,7 @@ export class ComicBookExperience {
         emissive: new THREE.Color(0xffffff),
         emissiveIntensity: CONFIG.material.emissiveIntensity,
         roughness: CONFIG.material.roughness,
+        vertexColors: true,
         side: THREE.BackSide,
         shadowSide: THREE.DoubleSide,
         toneMapped: CONFIG.render.pagesToneMapped,
@@ -423,6 +472,36 @@ export class ComicBookExperience {
     this.spineMesh.receiveShadow = true;
     this.spineMesh.frustumCulled = false;
     this.book.add(this.spineMesh);
+
+    // ── Spine Staples ──
+    // Two small metallic MeshStandardMaterial staples on the spine at y = ±0.26 * H
+    // Positioned strictly behind/clear of leaf Z-stacking (leaves are at z >= 0.012)
+    const stapleW = 0.02;
+    const stapleH = 0.16;
+    const stapleD = 0.006;
+    const stapleGeom = new THREE.BoxGeometry(stapleW, stapleH, stapleD);
+    this._stapleGeom = stapleGeom;
+
+    const stapleMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0xd2d6de),
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+    this._stapleMat = stapleMat;
+
+    const staple1 = new THREE.Mesh(stapleGeom, stapleMat);
+    staple1.position.set(0, 0.26 * H, 0.001);
+    staple1.castShadow = true;
+    staple1.receiveShadow = true;
+    this.book.add(staple1);
+
+    const staple2 = new THREE.Mesh(stapleGeom, stapleMat);
+    staple2.position.set(0, -0.26 * H, 0.001);
+    staple2.castShadow = true;
+    staple2.receiveShadow = true;
+    this.book.add(staple2);
+
+    this._staples = [staple1, staple2];
   }
 
   /* ─── Last Page (in-world CTA) ─── */
@@ -431,12 +510,16 @@ export class ComicBookExperience {
     this._lastPageHandle = lp;
 
     // Replace the inside face (+Z, index 4) of the back cover
-    const insideMat = new THREE.MeshStandardMaterial({
+    // Upgraded to MeshPhysicalMaterial if coverGloss enabled
+    const useCoverGloss = CONFIG.render.coverGloss !== false;
+    const InsideMatClass = useCoverGloss ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+    const insideMat = new InsideMatClass({
       map: lp.texture,
       emissiveMap: lp.texture,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: CONFIG.material.emissiveIntensity,
-      roughness: CONFIG.material.roughness,
+      emissiveIntensity: useCoverGloss ? 0.16 : CONFIG.material.emissiveIntensity,
+      roughness: useCoverGloss ? 0.42 : CONFIG.material.roughness,
+      ...(useCoverGloss ? { clearcoat: 0.35, clearcoatRoughness: 0.25 } : {}),
       toneMapped: CONFIG.render.pagesToneMapped,
       shadowSide: THREE.DoubleSide,
     });
@@ -496,6 +579,21 @@ export class ComicBookExperience {
       config: CONFIG,
       isMobile: this._mobile,
     });
+    this.env = this._env;
+  }
+
+  /* ─── Desktop Pointer Parallax ─── */
+  _initParallax() {
+    if (this._hasFinePointer && !this._reducedMotion) {
+      this._onPointerMove = (e) => {
+        if (this._disposed || this._reducedMotion) return;
+        const nx = (e.clientX / window.innerWidth) * 2 - 1;
+        const ny = (e.clientY / window.innerHeight) * 2 - 1;
+        this._targetParallaxAzim = nx * (1.4 * DEG);
+        this._targetParallaxElev = -ny * (0.7 * DEG);
+      };
+      window.addEventListener('pointermove', this._onPointerMove, { passive: true });
+    }
   }
 
   /* ─── Scroll / Timeline ─── */
@@ -607,8 +705,18 @@ export class ComicBookExperience {
   _initResize() {
     this._lastW = 0;
     this._lastH = 0;
+    this._canvasRect = this.canvas.getBoundingClientRect();
+
+    this._onWindowResize = () => {
+      if (this._disposed) return;
+      this._canvasRect = this.canvas.getBoundingClientRect();
+    };
+    window.addEventListener('resize', this._onWindowResize, { passive: true });
+    window.addEventListener('scroll', this._onWindowResize, { passive: true });
+
     this._resizeObserver = new ResizeObserver((entries) => {
       if (this._disposed) return;
+      this._canvasRect = this.canvas.getBoundingClientRect();
       for (const entry of entries) {
         const rect = entry.contentRect;
         const w = Math.round(rect.width);
@@ -652,10 +760,10 @@ export class ComicBookExperience {
     // ── Smoothed progress ──
     const p = this._tl.progress();
 
-    // ── Idle breathing (muted at rest) ──
+    // ── Idle breathing (muted at rest and disabled in reduced-motion) ──
     const liftFactor = smoothstepRange(0, 0.5, st.rigLift);
-    const idleBob = Math.sin(now * 1.2) * 0.012 * liftFactor;
-    const idleSway = Math.sin(now * 0.7) * 0.004 * liftFactor;
+    const idleBob = this._reducedMotion ? 0 : Math.sin(now * 1.2) * 0.012 * liftFactor;
+    const idleSway = this._reducedMotion ? 0 : Math.sin(now * 0.7) * 0.004 * liftFactor;
 
     // ── Rig transform ──
     const rx = st.rigTiltX;
@@ -669,8 +777,41 @@ export class ComicBookExperience {
     // ── Re-center ──
     this.book.position.x = -(W / 2) * (1 - smoothstep(st.openAmt));
 
-    // ── Update leaves ──
+    // ── Update leaves & track per-leaf phase for tactile turn juice ──
     const leafTs = [st.leaf0, st.leaf1, st.leaf2, st.leaf3];
+
+    if (!this._turnTrackingReady) {
+      this._turnTrackingReady = true;
+      for (let i = 0; i < N; i++) {
+        this._prevLeafT[i] = leafTs[i];
+      }
+    } else {
+      for (let i = 0; i < N; i++) {
+        const curT = leafTs[i];
+        const prevT = this._prevLeafT[i];
+        if (Math.abs(curT - prevT) > 1e-5) {
+          // Crosses t = 0.5: set turnEnergy = 1, pulse key light +18% for ~160ms, trigger burst
+          if ((prevT < 0.5 && curT >= 0.5) || (prevT > 0.5 && curT <= 0.5)) {
+            if (!this._reducedMotion) {
+              this._turnEnergy = 1;
+              this._keyLightPulseTimer = 0.16;
+              if (this.env && typeof this.env.triggerBurst === 'function') {
+                this.env.triggerBurst();
+              }
+            }
+          }
+          // Lands at t <= 0.01 or t >= 0.99: camera micro-settle (0.007 rad peak, 220ms decay, x0.5 mobile)
+          if ((prevT > 0.01 && curT <= 0.01) || (prevT < 0.99 && curT >= 0.99)) {
+            if (!this._reducedMotion) {
+              this._settleTimer = 0.22;
+              this._settleAmp = 0.007 * (this._mobile ? 0.5 : 1.0);
+            }
+          }
+          this._prevLeafT[i] = curT;
+        }
+      }
+    }
+
     for (let i = 0; i < N; i++) {
       const t = leafTs[i];
       if (Math.abs(t - this._leafPrev[i]) < 1e-6) continue;
@@ -678,7 +819,41 @@ export class ComicBookExperience {
       this._updateLeaf(i, t);
     }
 
-    // ── Camera (Part C) ──
+    // ── Decay turnEnergy, key light pulse, and landing micro-settle ──
+    if (!this._reducedMotion && this._turnEnergy > 0) {
+      this._turnEnergy *= Math.exp(-dt / 0.55);
+      if (this._turnEnergy < 0.001) this._turnEnergy = 0;
+    } else {
+      this._turnEnergy = 0;
+    }
+
+    // Write --turn-energy (0-1) to documentElement only when changed by > 0.01
+    if (!this._reducedMotion) {
+      if (Math.abs(this._turnEnergy - this._lastTurnEnergyCss) > 0.01 || (this._turnEnergy === 0 && this._lastTurnEnergyCss !== 0)) {
+        this._lastTurnEnergyCss = this._turnEnergy;
+        document.documentElement.style.setProperty('--turn-energy', this._turnEnergy.toFixed(3));
+      }
+    }
+
+    // Key light pulse (+18% for ~160ms)
+    if (this._keyLightPulseTimer > 0) {
+      this._keyLightPulseTimer -= dt;
+      const pulseT = Math.max(0, this._keyLightPulseTimer / 0.16);
+      this.keyLight.intensity = CONFIG.lights.keyIntensity * (1 + 0.18 * pulseT);
+    } else {
+      this.keyLight.intensity = CONFIG.lights.keyIntensity;
+    }
+
+    // Camera landing micro-settle
+    if (this._settleTimer > 0 && !this._reducedMotion) {
+      this._settleTimer -= dt;
+      const decayNorm = Math.max(0, this._settleTimer / 0.22);
+      this._settleOffset = Math.sin((0.22 - this._settleTimer) * 35) * decayNorm * this._settleAmp;
+    } else {
+      this._settleOffset = 0;
+    }
+
+    // ── Camera ──
     this._updateCamera(st, now);
 
     // ── Matrices for CTA projection ──
@@ -704,6 +879,7 @@ export class ComicBookExperience {
         progress: p,
         rigLift: st.rigLift,
         ctaAmount: this._ctaAmount,
+        turnEnergy: this._turnEnergy,
       });
     }
 
@@ -787,7 +963,7 @@ export class ComicBookExperience {
     leaf.geom.computeVertexNormals();
   }
 
-  /* ─── Camera (Part C — responsive per-stage framing) ─── */
+  /* ─── Camera (Part C — responsive per-stage framing & pointer parallax) ─── */
   _updateCamera(st, now) {
     const { W } = CONFIG.book;
     const H = this._H;
@@ -810,8 +986,17 @@ export class ComicBookExperience {
     const distH = (spanPages * W * marginX * 0.5) / (halfFovTan * aspect);
     const dist = distMul * Math.max(distV, distH);
 
-    const elev = st.camElevation;
-    const azim = st.camAzimuth;
+    // Desktop pointer parallax lerp
+    if (this._hasFinePointer && !this._reducedMotion) {
+      this._currentParallaxAzim = lerp(this._currentParallaxAzim, this._targetParallaxAzim, 0.06);
+      this._currentParallaxElev = lerp(this._currentParallaxElev, this._targetParallaxElev, 0.06);
+    } else {
+      this._currentParallaxAzim = 0;
+      this._currentParallaxElev = 0;
+    }
+
+    const elev = st.camElevation + (this._reducedMotion ? 0 : this._settleOffset + this._currentParallaxElev);
+    const azim = st.camAzimuth + (this._reducedMotion ? 0 : this._currentParallaxAzim);
     const targetX = focusX * W;
     const targetY = this.rig.position.y + st.camTargetY;
 
@@ -827,10 +1012,8 @@ export class ComicBookExperience {
   _updateCtaProjection(p) {
     const shouldShow = p >= CONFIG.scroll.ctaOn;
     const shouldHide = p < CONFIG.scroll.ctaOff;
-    const overlay = this._ctaOverlayEl;
-    if (!overlay) return;
 
-    // Hysteresis
+    // Hysteresis — keep updating _ctaShowing and _ctaAmount even if #cta-overlay element is missing
     if (shouldShow && !this._ctaShowing) {
       this._ctaShowing = true;
       if (this._ctaTween) this._ctaTween.kill();
@@ -841,14 +1024,19 @@ export class ComicBookExperience {
       this._ctaTween = gsap.to(this, { _ctaAmount: 0, duration: 0.4, ease: 'power2.in' });
     }
 
+    const overlay = this._ctaOverlayEl;
+    if (!overlay) return;
     if (!this._ctaShowing && this._ctaAmount < 0.01) return;
 
     // Project CTA_SLOT_RECT corners from book-local space to screen CSS px
     const { W } = CONFIG.book;
     const H = this._H;
-    const T = CONFIG.book.T_back;
     const rect = CTA_SLOT_RECT;
-    const canvasRect = this.canvas.getBoundingClientRect();
+
+    if (!this._canvasRect) {
+      this._canvasRect = this.canvas.getBoundingClientRect();
+    }
+    const canvasRect = this._canvasRect;
     const cw = canvasRect.width;
     const ch = canvasRect.height;
 
@@ -895,6 +1083,20 @@ export class ComicBookExperience {
   dispose() {
     if (this._disposed) return;
     this._disposed = true;
+
+    // Remove window and pointer listeners
+    if (this._onPointerMove) {
+      window.removeEventListener('pointermove', this._onPointerMove);
+      this._onPointerMove = null;
+    }
+    if (this._onWindowResize) {
+      window.removeEventListener('resize', this._onWindowResize);
+      window.removeEventListener('scroll', this._onWindowResize);
+      this._onWindowResize = null;
+    }
+
+    // Clear --turn-energy CSS custom property
+    document.documentElement.style.removeProperty('--turn-energy');
 
     // Kill CTA tween
     if (this._ctaTween) {
@@ -959,6 +1161,7 @@ export class ComicBookExperience {
       this._env.dispose();
       this._env = null;
     }
+    this.env = null;
 
     // Last page
     if (this._lastPageHandle) {
@@ -968,6 +1171,22 @@ export class ComicBookExperience {
     if (this._lastPageMat) {
       this._lastPageMat.dispose();
       this._lastPageMat = null;
+    }
+
+    // Spine staples
+    if (this._staples) {
+      for (const st of this._staples) {
+        this.book.remove(st);
+      }
+      this._staples = null;
+    }
+    if (this._stapleGeom) {
+      this._stapleGeom.dispose();
+      this._stapleGeom = null;
+    }
+    if (this._stapleMat) {
+      this._stapleMat.dispose();
+      this._stapleMat = null;
     }
 
     // Shadow map
