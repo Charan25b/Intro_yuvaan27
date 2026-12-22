@@ -4,6 +4,10 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { createEnvironment } from './environment.js';
 import { createLastPageTexture, CTA_SLOT_RECT } from './lastPage.js';
+import { createSpineBindingTexture, createPageBlockEdgeTexture } from './coverComposer.js';
+import { SITE_CONFIG } from '../config.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -14,29 +18,29 @@ const CONFIG = {
   book: {
     W: 3,
     aspectFallback: 2 / 3,
-    T_back: 0.06,
-    stackGap: 0.012,
+    T_back: 0.072,
+    stackGap: 0.024,
     segments: { x: 32, y: 12 },
   },
   curl: {
     A: 0.9,
     p: 1.3,
-    stiff: [0.55, 1, 1, 1],
+    stiff: [0.55, 1],
     lift: 0.04,
   },
   stages: [
-    { key: 'cover',   label: 'COVER',      from: 0.00, to: 0.16, labelAt: 0.00 },
-    { key: 'spread1', label: 'SPREAD 01',   from: 0.16, to: 0.35, labelAt: 0.20 },
-    { key: 'spread2', label: 'SPREAD 02',   from: 0.35, to: 0.54, labelAt: 0.39 },
-    { key: 'spread3', label: 'SPREAD 03',   from: 0.54, to: 0.73, labelAt: 0.58 },
-    { key: 'climax',  label: 'FINAL PAGE',  from: 0.73, to: 0.92, labelAt: 0.77 },
+    { key: 'intro',   label: "YUVAAN '27",      from: 0.00, to: 0.36, labelAt: 0.00 },
+    { key: 'spread1', label: 'THE ORIGIN',      from: 0.36, to: 0.54, labelAt: 0.38 },
+    { key: 'spread2', label: 'TECH & ART',      from: 0.54, to: 0.72, labelAt: 0.56 },
+    { key: 'closing', label: 'BREACH THE RIFT', from: 0.72, to: 0.90, labelAt: 0.78 },
   ],
   scroll: {
-    scrub: 0.8,
+    scrub: 0.26,
+    scrubReduced: 0.08,
     lerp: 0.1,
     hold: 0.08,
-    ctaOn: 0.90,
-    ctaOff: 0.87,
+    ctaOn: SITE_CONFIG.ctaOn ?? 0.91,
+    ctaOff: SITE_CONFIG.ctaOff ?? 0.88,
   },
   camera: {
     fov: 35,
@@ -44,7 +48,7 @@ const CONFIG = {
     marginXLand: 1.18,
     marginXPort: 1.12,
     near: 0.3,
-    far: 90,
+    far: 95,
   },
   rig: {
     readingTiltX: -0.28,
@@ -56,10 +60,10 @@ const CONFIG = {
     hemiGroundColor: 0x222222,
     hemiIntensity: 0.6,
     rimCyanColor: 0x00e5ff,
-    rimCyanIntensity: 80,
+    rimCyanIntensity: 68,
     rimCyanPos: [-7, 3, 1],
-    rimMagentaColor: 0xff007f,
-    rimMagentaIntensity: 70,
+    rimMagentaColor: 0xbb33cc,
+    rimMagentaIntensity: 48,
     rimMagentaPos: [7, 3, 1],
   },
   render: {
@@ -80,8 +84,8 @@ const CONFIG = {
   colors: {
     bg: 0x0d0b1a,
     endpaper: 0x1a1520,
-    spine: 0x0e0c14,
-    boardSides: 0x0a090d,
+    spine: 0x161018,
+    boardSides: 0x16121a,
   },
   material: {
     roughness: 0.55,
@@ -98,7 +102,7 @@ const CONFIG = {
     sfx: false,
     beams: true,
     particles: true,
-    grain: true,
+    grain: false, // retired fullscreen multiply overlay in favor of surface-baked textures/halftones
   },
 };
 
@@ -131,15 +135,50 @@ function prefersReducedMotion() {
    ComicBookExperience
    ═══════════════════════════════════════════════════════════════════════════ */
 export class ComicBookExperience {
-  constructor({ canvas, scrollTrack, textures, onProgress, onReachEnd }) {
+  constructor({ canvas, scrollTrack, textures, startTimeMs, onProgress, onReachEnd }) {
     this._disposed = false;
     this.canvas = canvas;
     this.scrollTrack = scrollTrack;
     this.textures = textures || {};
+    this._startTimeMs = startTimeMs ?? performance.now();
+    this._firstFrameRecorded = false;
+    this._firstFrameMs = null;
+    this._allTexturesMs = null;
     this._onProgress = onProgress || (() => {});
     this._onReachEnd = onReachEnd || (() => {});
     this._mobile = isMobile();
     this._reducedMotion = prefersReducedMotion();
+    this._qualityTier = 'high';
+
+    // Performance telemetry (dev / ?perf=1) & spike-resistant adaptive mobile quality
+    this._perfEnabled = import.meta.env.DEV || new URLSearchParams(window.location.search).has('perf');
+    this._frameTimes = new Float32Array(90);
+    this._frameSorted = new Float32Array(90);
+    this._frameWriteIdx = 0;
+    this._frameCount = 0;
+    this._warmupFrames = 0;
+    this._lastPerfPublish = 0;
+    this._pageMatMap = new Map();
+
+    // Optional DEV-only close-up camera inspection (?inspect=monitor|speakers|lamp|keyboard|mat|cover|spine|edge)
+    this._inspectTarget = null;
+    if (import.meta.env.DEV) {
+      const q = new URLSearchParams(window.location.search).get('inspect');
+      const PRESETS = {
+        monitor:  { pos: [ 2.6, 3.00,  1.2], tgt: [ 5.95, 1.95, -4.45], fov: 38 },
+        speakers: { pos: [ 5.6, 1.75, -1.6], tgt: [ 3.35, 0.85, -5.55], fov: 34 },
+        lamp:     { pos: [-1.4, 3.90,  0.4], tgt: [-6.55, 2.25, -4.05], fov: 44 },
+        keyboard: { pos: [ 4.9, 2.65,  1.8], tgt: [ 5.95, 0.15, -1.65], fov: 38 },
+        leftdesk: { pos: [-3.2, 2.85,  4.0], tgt: [-6.65, 0.75, -0.95], fov: 44 },
+        posters:  { pos: [ 3.2, 4.10,  6.2], tgt: [10.60, 3.20, -1.00], fov: 46 },
+        mat:      { pos: [-5.75, 1.38, 4.95], tgt: [-2.85, -0.02, 1.35], fov: 36 },
+        cover:    { pos: [ 0.65, 5.20, 4.85], tgt: [ 0.00,  0.08, 0.00], fov: 36 },
+        spine:    { pos: [-3.95, 1.25, 2.95], tgt: [-1.15,  0.07, 0.00], fov: 32 },
+        edge:     { pos: [ 3.95, 1.05, 2.85], tgt: [ 1.10,  0.07, 0.15], fov: 30 },
+        portal:   { pos: [ 0.72, 2.90, 6.20], tgt: [ 0.72,  2.65, 0.00], fov: 35 },
+      };
+      if (q && PRESETS[q]) this._inspectTarget = PRESETS[q];
+    }
 
     // Page aspect from first texture
     const firstTex = this.textures.coverFront || Object.values(this.textures)[0];
@@ -152,20 +191,55 @@ export class ComicBookExperience {
 
     this._prepTextures();
 
-    // State — timeline writes, ticker reads
+    // State — timeline writes, ticker reads (N=2 leaves + hinged closing back cover = 6 surfaces)
     this.state = {
-      leaf0: 0, leaf1: 0, leaf2: 0, leaf3: 0,
+      leaf0: 0, leaf1: 0,
       openAmt: 0,
-      rigLift: 0, rigTiltX: -Math.PI / 2, rigYaw: 0,
-      // per-stage camera channels (blended landscape & portrait)
-      camElevation: 62 * DEG,
+      closeAmt: 0,
+      // Cinematic intro & physical awakening channels (100% scroll-reversible)
+      introT: 0,
+      tremorAmt: 0,
+      awakeAmt: 0,
+      crimsonAmt: 0,
+      signalAmt: 0,
+      energyPop: 0,
+      portalAmt: 0,
+      rigLift: 0, rigTiltX: -Math.PI / 2, rigYaw: 0, rigRollZ: 0,
+      // per-stage reading camera channels (blended landscape & portrait)
+      camElevation: 12 * DEG,
       camAzimuth: 0,
       camTargetY: 0,
       // landscape framing
-      landSpanPages: 1.2, landFocusX: 0, landDistMul: 1.28,
+      landSpanPages: 1.35, landFocusX: 0, landDistMul: 1.0,
       // portrait framing
-      portSpanPages: 1.08, portFocusX: 0, portDistMul: 1.22,
+      portSpanPages: 1.08, portFocusX: 0, portDistMul: 1.0,
     };
+
+    // Preallocated scratch buffers (zero per-frame allocations)
+    const cols = CONFIG.book.segments.x + 1;
+    this._colX = new Float32Array(cols);
+    this._colZ = new Float32Array(cols);
+    this._ctaTmpVec = new THREE.Vector3();
+    this._tmpLandPos = new THREE.Vector3();
+    this._tmpLandTgt = new THREE.Vector3();
+    this._tmpPortPos = new THREE.Vector3();
+    this._tmpPortTgt = new THREE.Vector3();
+    this._tmpCamPos = new THREE.Vector3();
+    this._tmpCamTgt = new THREE.Vector3();
+    this._lastFov = CONFIG.camera.fov;
+    this._liftBurstFired = false;
+    this._lastP = 0;
+
+    // Live reduced-motion media listener
+    this._reducedMotionMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._onReducedMotionChange = (e) => {
+      if (this._disposed) return;
+      this._reducedMotion = e.matches;
+      if (this.lenis) {
+        this.lenis.options.smoothWheel = !this._reducedMotion;
+      }
+    };
+    this._reducedMotionMQ.addEventListener?.('change', this._onReducedMotionChange);
 
     // CTA state
     this._ctaAmount = 0;
@@ -178,7 +252,17 @@ export class ComicBookExperience {
     this._firstRefreshDone = false;
 
     // Dirty flags
-    this._leafPrev = [0, 0, 0, 0];
+    this._leafPrev = [0, 0];
+    this._leafFlutterPrev = [0, 0];
+    this._prevCloseAmt = 0;
+    this._coverEmissiveBase = new THREE.Color(0xffffff);
+    this._coverEmissiveAwake = new THREE.Color(0xff2e44);
+    this._rimCyanBaseColor = new THREE.Color(CONFIG.lights.rimCyanColor);
+    this._rimMagentaBaseColor = new THREE.Color(CONFIG.lights.rimMagentaColor);
+    this._rimMagentaWarmColor = new THREE.Color(0xd81f6e);
+    this._bookGlowBaseColor = new THREE.Color(0xff1e38);
+    this._bookGlowPortalColor = new THREE.Color(0xff2a5a);
+    this._tmpColor = new THREE.Color();
 
     // Page-turn tactile juice & camera settle
     this._turnEnergy = 0;
@@ -188,7 +272,7 @@ export class ComicBookExperience {
     this._settleAmp = 0;
     this._settleOffset = 0;
     this._turnTrackingReady = false;
-    this._prevLeafT = [0, 0, 0, 0];
+    this._prevLeafT = [0, 0];
 
     // Desktop pointer parallax
     this._hasFinePointer = window.matchMedia('(pointer: fine)').matches;
@@ -221,7 +305,128 @@ export class ComicBookExperience {
       window.__comic = this;
     }
 
+    if (this._perfEnabled) {
+      const self = this;
+      window.__comicPerf = {
+        reset() {
+          self._frameCount = 0;
+          self._frameWriteIdx = 0;
+          self._warmupFrames = 0;
+        },
+        snapshot: () => this._getPerfSnapshot(),
+      };
+    }
+
     ScrollTrigger.refresh();
+  }
+
+  /* ─── Progressive page texture swap ─── */
+  setPageTexture(key, texture) {
+    if (this._disposed || !texture) return;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const max = this.renderer ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy()) : 4;
+    texture.anisotropy = max;
+    texture.needsUpdate = true;
+    this.textures[key] = texture;
+
+    const mat = this._pageMatMap.get(key);
+    if (mat) {
+      mat.map = texture;
+      mat.emissiveMap = texture;
+      mat.needsUpdate = true;
+    }
+  }
+
+  markAllTexturesReady(ms) {
+    this._allTexturesMs = ms;
+    this._publishPerfAttrs();
+  }
+
+  /* ─── Telemetry & spike-resistant adaptive mobile quality ─── */
+  _recordFramePerf(rawMs) {
+    // Ignore absurd pause/tab-switch gaps
+    if (rawMs <= 0 || rawMs > 250) return;
+    if (this._warmupFrames < 30) {
+      this._warmupFrames++;
+      return;
+    }
+    this._frameTimes[this._frameWriteIdx] = rawMs;
+    this._frameWriteIdx = (this._frameWriteIdx + 1) % this._frameTimes.length;
+    if (this._frameCount < this._frameTimes.length) this._frameCount++;
+
+    // Adaptive quality step-down ONLY on mobile, after full 90-frame window, using trimmed mean
+    if (this._mobile && this._qualityTier === 'high' && this._frameCount === this._frameTimes.length) {
+      const trimmedAvg = this._computeTrimmedAvg();
+      if (trimmedAvg > 28) { // sustained < ~36 FPS (top 10% outlier spikes excluded)
+        this._qualityTier = 'low';
+        this.renderer?.setPixelRatio(1.0);
+        this._env?.setQualityTier?.('low');
+      }
+    }
+  }
+
+  _computeTrimmedAvg() {
+    const n = this._frameCount;
+    if (n === 0) return 0;
+    const tmp = this._frameSorted;
+    for (let i = 0; i < n; i++) tmp[i] = this._frameTimes[i];
+    const slice = tmp.subarray(0, n);
+    slice.sort();
+    const trimEnd = Math.max(1, Math.floor(n * 0.9));
+    let sum = 0;
+    for (let i = 0; i < trimEnd; i++) sum += slice[i];
+    return sum / trimEnd;
+  }
+
+  _getPerfSnapshot() {
+    const n = this._frameCount;
+    let avgMs = 0, p95Ms = 0, worstMs = 0;
+    if (n > 0) {
+      const tmp = this._frameSorted;
+      for (let i = 0; i < n; i++) tmp[i] = this._frameTimes[i];
+      const slice = tmp.subarray(0, n);
+      slice.sort();
+      let sum = 0;
+      for (let i = 0; i < n; i++) sum += slice[i];
+      avgMs = sum / n;
+      p95Ms = slice[Math.min(n - 1, Math.floor(n * 0.95))];
+      worstMs = slice[n - 1];
+    }
+    const info = this.renderer?.info;
+    return {
+      firstFrameMs: this._firstFrameMs,
+      allTexturesMs: this._allTexturesMs,
+      qualityTier: this._qualityTier,
+      samples: n,
+      avgFrameMs: Number(avgMs.toFixed(2)),
+      avgFPS: avgMs > 0 ? Number((1000 / avgMs).toFixed(1)) : 0,
+      p95FrameMs: Number(p95Ms.toFixed(2)),
+      worstFrameMs: Number(worstMs.toFixed(2)),
+      calls: info?.render?.calls ?? 0,
+      triangles: info?.render?.triangles ?? 0,
+      geometries: info?.memory?.geometries ?? 0,
+      textures: info?.memory?.textures ?? 0,
+      programs: info?.programs?.length ?? 0,
+    };
+  }
+
+  _publishPerfAttrs() {
+    if (!this._perfEnabled) return;
+    const s = this._getPerfSnapshot();
+    const root = document.documentElement.dataset;
+    root.perfFirstFrameMs = String(s.firstFrameMs ?? '');
+    root.perfAllTexturesMs = String(s.allTexturesMs ?? '');
+    root.perfTier = s.qualityTier;
+    root.perfAvgFps = String(s.avgFPS);
+    root.perfAvgMs = String(s.avgFrameMs);
+    root.perfP95Ms = String(s.p95FrameMs);
+    root.perfWorstMs = String(s.worstFrameMs);
+    root.perfCalls = String(s.calls);
+    root.perfTris = String(s.triangles);
+    root.perfGeos = String(s.geometries);
+    root.perfTexs = String(s.textures);
+    root.perfPrograms = String(s.programs);
+    root.perfSamples = String(s.samples);
   }
 
   /* ─── Dev helper ─── */
@@ -274,6 +479,12 @@ export class ComicBookExperience {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.renderer = renderer;
+    // One-shot procedural PMREM envMap (affects physical cover clearcoat & metallic staples; MeshToon ignores it)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    this._envRT = pmrem.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
+    pmrem.dispose();
     this._applyAnisotropy();
   }
 
@@ -282,7 +493,9 @@ export class ComicBookExperience {
     this.scene = new THREE.Scene();
     const bg = new THREE.Color(CONFIG.colors.bg);
     this.scene.background = bg;
-    this.scene.fog = new THREE.Fog(bg, 35, 85);
+    this.scene.fog = new THREE.Fog(bg, 55, 115);
+    // Do NOT set global scene.environment — RoomEnvironment IBL washes out pagesToneMapped:false comic art & cutting mat.
+    // Apply this._envRT.texture selectively to metallic spine staples only.
 
     this.camera = new THREE.PerspectiveCamera(
       CONFIG.camera.fov,
@@ -290,13 +503,70 @@ export class ComicBookExperience {
       CONFIG.camera.near,
       CONFIG.camera.far,
     );
+
+    // Build dual desktop & portrait-mobile cinematic camera splines (Stages A -> B -> C -> D handoff)
+    // Exact handoff endpoint matches reading-view camera at p = 0.36 (rigLift=0.5, rx=-0.28, elev=12 deg, fov=35)
+    const readingMinY = (this._H / 2) * Math.abs(Math.cos(CONFIG.rig.readingTiltX))
+      + CONFIG.book.T_back * Math.abs(Math.sin(CONFIG.rig.readingTiltX));
+    const readingTargetY = readingMinY + 0.5;
+    const halfFovTan = Math.tan(CONFIG.camera.fov * 0.5 * DEG);
+    const handoffElev = 12 * DEG;
+    const handoffDistLand = Math.max(
+      (this._H * CONFIG.camera.marginY * 0.5) / halfFovTan,
+      (1.35 * CONFIG.book.W * CONFIG.camera.marginXLand * 0.5) / (halfFovTan * (16 / 9)),
+    );
+    const handoffDistPort = Math.max(
+      (this._H * CONFIG.camera.marginY * 0.5) / halfFovTan,
+      (1.08 * CONFIG.book.W * CONFIG.camera.marginXPort * 0.5) / (halfFovTan * (390 / 844)),
+    );
+    this._handoffDistLand = handoffDistLand;
+    this._handoffDistPort = handoffDistPort;
+    this._handoffTargetY = readingTargetY;
+
+    this._deskPosCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-6.2, 8.8, 17.5),                                                 // Stage A: Wide establishing
+      new THREE.Vector3(-5.3, 8.0, 15.8),                                                 // Stage A drift (p=0.10)
+      new THREE.Vector3(-2.4, 5.4, 10.6),                                                 // Stage B: Discovery & approach
+      new THREE.Vector3(-0.8, 4.1, 9.6),                                                  // Stage C: Mid-lift tracking
+      new THREE.Vector3(0, readingTargetY + handoffDistLand * Math.sin(handoffElev), handoffDistLand * Math.cos(handoffElev)),
+    ], false, 'centripetal', 0.5);
+
+    this._deskTgtCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.4, 1.0, -2.0),
+      new THREE.Vector3(0.3, 0.95, -1.6),
+      new THREE.Vector3(0.0, 0.95, -0.5),
+      new THREE.Vector3(0.0, 2.35, 0.0),
+      new THREE.Vector3(0.0, readingTargetY, 0.0),
+    ], false, 'centripetal', 0.5);
+
+    this._portPosCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-3.2, 13.5, 21.0),                                                // Stage A: Tall vertical establishing
+      new THREE.Vector3(-2.7, 12.0, 18.8),                                                // Stage A drift
+      new THREE.Vector3(-1.2, 7.6, 13.6),                                                 // Stage B: Approach
+      new THREE.Vector3(-0.4, 5.2, 12.1),                                                 // Stage C: Mid-lift tracking
+      new THREE.Vector3(0, readingTargetY + handoffDistPort * Math.sin(handoffElev), handoffDistPort * Math.cos(handoffElev)),
+    ], false, 'centripetal', 0.5);
+
+    this._portTgtCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.2, 0.8, -1.8),
+      new THREE.Vector3(0.15, 0.8, -1.4),
+      new THREE.Vector3(0.0, 0.9, -0.4),
+      new THREE.Vector3(0.0, 2.45, 0.0),
+      new THREE.Vector3(0.0, readingTargetY, 0.0),
+    ], false, 'centripetal', 0.5);
+
+    // FOV keyframes synced to the same introT [0, 0.28, 0.67, 0.86, 1.0]
+    this._fovKeys = [0, 0.28, 0.67, 0.86, 1.0];
+    this._deskFovs = [42, 41, 38, 36, CONFIG.camera.fov];
+    this._portFovs = [54, 51, 44, 39, CONFIG.camera.fov];
   }
 
-  /* ─── Build Book ─── */
+  /* ─── Build Book (N=2 leaves + hinged rigid backCoverGroup = 6 surfaces) ─── */
   _buildBook() {
     const { W, T_back, stackGap, segments } = CONFIG.book;
     const H = this._H;
-    const N = 4;
+    const N = 2;
+    this._leafCount = N;
 
     this.rig = new THREE.Group();
     this.rig.rotation.order = 'YXZ';
@@ -306,11 +576,16 @@ export class ComicBookExperience {
     this.book = new THREE.Group();
     this.rig.add(this.book);
 
+    // Exact 6-surface mapping:
+    //   leaf0 FRONT -> coverFront (Front Cover)
+    //   leaf0 BACK  -> page1      (THE ORIGIN)
+    //   leaf1 FRONT -> page2      (THE ARENA)
+    //   leaf1 BACK  -> page3      (TECH & ART)
+    //   backCover+Z -> page4      (THE CALLOUT)
+    //   backCover-Z -> lastPage   (BREACH THE RIFT / Closing Cover)
     const faceKeys = [
-      ['coverFront', 'coverInside'],
-      ['page1', 'page2'],
-      ['page3', 'page4'],
-      ['page5', 'page6'],
+      ['coverFront', 'page1'],
+      ['page2', 'page3'],
     ];
 
     this.leaves = [];
@@ -362,23 +637,23 @@ export class ComicBookExperience {
       }
       backGeom.setAttribute('uv', new THREE.BufferAttribute(mirroredUV, 2));
 
-      // Front face material — Leaf 0 coverFront upgraded to MeshPhysicalMaterial if coverGloss enabled
+      // Front face material — keep cover inks velvety matte black without un-tonemapped clearcoat washout
       const frontTex = this.textures[faceKeys[i][0]];
-      const isCoverGloss = (CONFIG.render.coverGloss !== false) && (i === 0);
-      const FrontMatClass = isCoverGloss ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
-      const frontMat = new FrontMatClass({
+      const isCoverFront = (i === 0);
+      const frontMat = new THREE.MeshStandardMaterial({
         map: frontTex || null,
         emissiveMap: frontTex || null,
         emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: isCoverGloss ? 0.16 : CONFIG.material.emissiveIntensity,
-        roughness: isCoverGloss ? 0.42 : CONFIG.material.roughness,
-        ...(isCoverGloss ? { clearcoat: 0.35, clearcoatRoughness: 0.25 } : {}),
+        emissiveIntensity: isCoverFront ? 0.14 : CONFIG.material.emissiveIntensity,
+        roughness: isCoverFront ? 0.92 : CONFIG.material.roughness,
+        metalness: 0.0,
         vertexColors: true,
         side: THREE.FrontSide,
         shadowSide: THREE.DoubleSide,
         toneMapped: CONFIG.render.pagesToneMapped,
       });
       this._leafMaterials.push(frontMat);
+      this._pageMatMap.set(faceKeys[i][0], frontMat);
 
       const frontMesh = new THREE.Mesh(geom, frontMat);
       frontMesh.castShadow = true;
@@ -400,6 +675,7 @@ export class ComicBookExperience {
         toneMapped: CONFIG.render.pagesToneMapped,
       });
       this._leafMaterials.push(backMat);
+      this._pageMatMap.set(faceKeys[i][1], backMat);
 
       const backMesh = new THREE.Mesh(backGeom, backMat);
       backMesh.castShadow = true;
@@ -411,25 +687,33 @@ export class ComicBookExperience {
       this.book.add(group);
     }
 
-    // ── Back Cover Board ──
+    // ── Hinged Rigid Back Cover Group (pivots at spine x=0 to close over Page 3!) ──
+    this.backCoverGroup = new THREE.Group();
+    this.backCoverGroup.rotation.order = 'YXZ';
+    this.book.add(this.backCoverGroup);
+
     const boardGeom = new THREE.BoxGeometry(W, H, T_back);
     boardGeom.translate(W / 2, 0, -T_back / 2);
     this._boardGeom = boardGeom;
 
-    const boardOutsideTex = this.textures.backCover || null;
-    const boardOutsideMat = new THREE.MeshStandardMaterial({
-      map: boardOutsideTex,
-      emissiveMap: boardOutsideTex,
+    // Inside face (+Z, index 4) -> PAGE 4 — THE CALLOUT
+    const page4Tex = this.textures.page4 || null;
+    const boardInsideMat = new THREE.MeshStandardMaterial({
+      map: page4Tex,
+      emissiveMap: page4Tex,
       emissive: new THREE.Color(0xffffff),
       emissiveIntensity: CONFIG.material.emissiveIntensity,
       roughness: CONFIG.material.roughness,
       toneMapped: CONFIG.render.pagesToneMapped,
       shadowSide: THREE.DoubleSide,
     });
-    // Inside face (+Z) — will be replaced by lastPage in _initLastPage
-    this._boardInsideMat = new THREE.MeshStandardMaterial({
+    this._boardInsideMat = boardInsideMat;
+    this._pageMatMap.set('page4', boardInsideMat);
+
+    // Outside face (-Z, index 5) — replaced by closing cover (BREACH THE RIFT) in _initLastPage
+    this._boardClosingPlaceholderMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(CONFIG.colors.endpaper),
-      roughness: 0.7,
+      roughness: 0.9,
       shadowSide: THREE.DoubleSide,
       toneMapped: CONFIG.render.pagesToneMapped,
     });
@@ -439,12 +723,12 @@ export class ComicBookExperience {
     });
 
     const boardMats = [
-      boardSideMat,            // +x
-      boardSideMat,            // -x
-      boardSideMat,            // +y
-      boardSideMat,            // -y
-      this._boardInsideMat,    // +z  (CTA page face)
-      boardOutsideMat,         // -z  (backCover)
+      boardSideMat,                       // +x
+      boardSideMat,                       // -x
+      boardSideMat,                       // +y
+      boardSideMat,                       // -y
+      boardInsideMat,                     // +z  (PAGE 4 — THE CALLOUT)
+      this._boardClosingPlaceholderMat,   // -z  (Closing Cover — BREACH THE RIFT)
     ];
     this._boardMaterials = boardMats;
 
@@ -452,26 +736,357 @@ export class ComicBookExperience {
     this.backCoverMesh.castShadow = true;
     this.backCoverMesh.receiveShadow = true;
     this.backCoverMesh.frustumCulled = false;
-    this.book.add(this.backCoverMesh);
+    this.backCoverGroup.add(this.backCoverMesh);
 
-    // ── Spine ──
-    const spineW = 0.1;
-    const spineGeom = new THREE.BoxGeometry(spineW, H, T_back);
-    spineGeom.translate(-spineW / 2, 0, -T_back / 2);
+    // ── Physical Collector Extras: Cover Overhangs, Striated Page Blocks & Wrapped Spine ──
+    const extraDisposables = [];
+    this._bookExtraDisposables = extraDisposables;
+    const trackExtra = (obj) => { extraDisposables.push(obj); return obj; };
+
+    const overhang = 0.026;
+    const frontBoardT = stackGap; // 0.024 rigid front cover lip thickness (sits in z ∈ [-0.024, 0] of leaf0)
+    const edgeTexFore = trackExtra(createPageBlockEdgeTexture(true));
+    const edgeTexHead = trackExtra(createPageBlockEdgeTexture(false));
+    const spineTex = trackExtra(createSpineBindingTexture());
+
+    const edgeMatFore = trackExtra(new THREE.MeshStandardMaterial({
+      map: edgeTexFore,
+      roughness: 0.86,
+      metalness: 0.02,
+      toneMapped: CONFIG.render.pagesToneMapped,
+    }));
+    const edgeMatHead = trackExtra(new THREE.MeshStandardMaterial({
+      map: edgeTexHead,
+      roughness: 0.86,
+      metalness: 0.02,
+      toneMapped: CONFIG.render.pagesToneMapped,
+    }));
+    const pageInnerMat = trackExtra(new THREE.MeshStandardMaterial({
+      color: 0xe6dac2,
+      roughness: 0.88,
+      metalness: 0.02,
+    }));
+    const boardOverhangMat = trackExtra(new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0x16111a),
+      roughness: 0.56,
+      metalness: 0.06,
+    }));
+    const frontLipMat = trackExtra(new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0x1b0b12),
+      roughness: 0.52,
+      metalness: 0.05,
+    }));
+    const crimsonRibMat = trackExtra(new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0xa80a1f),
+      roughness: 0.48,
+      metalness: 0.08,
+    }));
+
+    // Back cover outer board overhang skirt (reparented inside backCoverGroup so it hinges shut!)
+    const bkSkirtGroup = new THREE.Group();
+    const bkSkirtD = T_back - 0.004;
+    const bkSkirtZ = -T_back / 2;
+    const bkEdgeXGeo = trackExtra(new THREE.BoxGeometry(overhang + 0.01, H + overhang * 2, bkSkirtD));
+    const bkEdgeYGeo = trackExtra(new THREE.BoxGeometry(W + overhang, overhang + 0.01, bkSkirtD));
+    const bkX = new THREE.Mesh(bkEdgeXGeo, boardOverhangMat);
+    bkX.position.set(W + overhang / 2 - 0.005, 0, bkSkirtZ);
+    bkX.castShadow = true; bkX.receiveShadow = true;
+    const bkYTop = new THREE.Mesh(bkEdgeYGeo, boardOverhangMat);
+    bkYTop.position.set(W / 2 + overhang / 2, H / 2 + overhang / 2 - 0.005, bkSkirtZ);
+    bkYTop.castShadow = true; bkYTop.receiveShadow = true;
+    const bkYBot = new THREE.Mesh(bkEdgeYGeo, boardOverhangMat);
+    bkYBot.position.set(W / 2 + overhang / 2, -(H / 2 + overhang / 2 - 0.005), bkSkirtZ);
+    bkYBot.castShadow = true; bkYBot.receiveShadow = true;
+    bkSkirtGroup.add(bkX, bkYTop, bkYBot);
+    this.backCoverGroup.add(bkSkirtGroup);
+
+    // Rigid front cover-board edge lip on leaf0.group (visible closed, tucks cleanly away before curl)
+    const fLipGroup = new THREE.Group();
+    const fLipXGeo = trackExtra(new THREE.BoxGeometry(overhang + 0.014, H + overhang * 2, frontBoardT));
+    const fLipYGeo = trackExtra(new THREE.BoxGeometry(W + overhang, overhang + 0.014, frontBoardT));
+    const fLipZ = -frontBoardT / 2 - 0.001;
+    const fLipX = new THREE.Mesh(fLipXGeo, frontLipMat);
+    fLipX.position.set(W + overhang / 2 - 0.007, 0, fLipZ);
+    const fLipTop = new THREE.Mesh(fLipYGeo, frontLipMat);
+    fLipTop.position.set(W / 2 + overhang / 2, H / 2 + overhang / 2 - 0.007, fLipZ);
+    const fLipBot = new THREE.Mesh(fLipYGeo, frontLipMat);
+    fLipBot.position.set(W / 2 + overhang / 2, -(H / 2 + overhang / 2 - 0.007), fLipZ);
+    fLipGroup.add(fLipX, fLipTop, fLipBot);
+    this.leaves[0].group.add(fLipGroup);
+    this._frontCoverLip = fLipGroup;
+
+    // Right-side striated ivory page block (N=2 -> covers inner leaf1 height z ∈ [0.001, stackGap])
+    const rBlockH = Math.max(0.012, (N - 1) * stackGap - 0.002);
+    const stripThick = 0.032;
+    const rForeGeo = trackExtra(new THREE.BoxGeometry(stripThick, H - 0.014, rBlockH));
+    rForeGeo.translate(-stripThick / 2, 0, rBlockH / 2);
+    const rHeadGeo = trackExtra(new THREE.BoxGeometry(W - 0.03, stripThick, rBlockH));
+    rHeadGeo.translate((W - 0.03) / 2, 0, rBlockH / 2);
+    const foreMats = [edgeMatFore, pageInnerMat, pageInnerMat, pageInnerMat, pageInnerMat, pageInnerMat];
+    const headMats = [pageInnerMat, pageInnerMat, edgeMatHead, edgeMatHead, pageInnerMat, pageInnerMat];
+
+    const rightBlock = new THREE.Group();
+    const rFore = new THREE.Mesh(rForeGeo, foreMats);
+    rFore.position.set(W - 0.006, 0, 0.001);
+    rFore.castShadow = true; rFore.receiveShadow = true;
+    const rTop = new THREE.Mesh(rHeadGeo, headMats);
+    rTop.position.set(0.01, H / 2 - 0.006 - stripThick / 2, 0.001);
+    rTop.castShadow = true; rTop.receiveShadow = true;
+    const rBot = new THREE.Mesh(rHeadGeo, headMats);
+    rBot.position.set(0.01, -(H / 2 - 0.006 - stripThick / 2), 0.001);
+    rBot.castShadow = true; rBot.receiveShadow = true;
+    rightBlock.add(rFore, rTop, rBot);
+    this.book.add(rightBlock);
+    this._rightPageBlock = rightBlock;
+
+    // Left-side striated ivory page block (grows smoothly as leaves land on -X during reading!)
+    const lBlockH = N * stackGap - 0.002;
+    const lForeGeo = trackExtra(new THREE.BoxGeometry(stripThick, H - 0.014, lBlockH));
+    lForeGeo.translate(stripThick / 2, 0, lBlockH / 2);
+    const lHeadGeo = trackExtra(new THREE.BoxGeometry(W - 0.03, stripThick, lBlockH));
+    lHeadGeo.translate(-(W - 0.03) / 2, 0, lBlockH / 2);
+    const leftForeMats = [pageInnerMat, edgeMatFore, pageInnerMat, pageInnerMat, pageInnerMat, pageInnerMat];
+    const leftBlock = new THREE.Group();
+    const lFore = new THREE.Mesh(lForeGeo, leftForeMats);
+    lFore.position.set(-W + 0.006, 0, 0.001);
+    const lTop = new THREE.Mesh(lHeadGeo, headMats);
+    lTop.position.set(-0.01, H / 2 - 0.006 - stripThick / 2, 0.001);
+    const lBot = new THREE.Mesh(lHeadGeo, headMats);
+    lBot.position.set(-0.01, -(H / 2 - 0.006 - stripThick / 2), 0.001);
+    leftBlock.add(lFore, lTop, lBot);
+    leftBlock.scale.z = 0.001;
+    leftBlock.visible = false;
+    this.book.add(leftBlock);
+    this._leftPageBlock = leftBlock;
+
+    // ── Wrapped Rounded Editorial Spine (single seamless closed mesh + back-only open core) ──
+    const spineW = 0.115;
+    const spineH = H + overhang * 2;
+    const spineGeom = new RoundedBoxGeometry(spineW, spineH, T_back + 0.002, 2, 0.022);
+    spineGeom.translate(-spineW / 2 + 0.006, 0, -T_back / 2 + 0.001);
     this._spineGeom = spineGeom;
 
     const spineMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(CONFIG.colors.spine),
-      roughness: 0.45,
-      metalness: 0.05,
+      color: 0xffffff,
+      map: spineTex,
+      roughness: 0.84,
+      metalness: 0.0,
     });
     this._spineMat = spineMat;
 
+    // Back-only spine core (shown once leaf0 opens so flipped leaves never clip)
     this.spineMesh = new THREE.Mesh(spineGeom, spineMat);
     this.spineMesh.castShadow = true;
     this.spineMesh.receiveShadow = true;
     this.spineMesh.frustumCulled = false;
+    this.spineMesh.visible = false;
     this.book.add(this.spineMesh);
+
+    // Single continuous full-thickness wrapped spine (ZERO mid-spine bevel seam while closed!)
+    const fullSpineD = T_back + N * stackGap + 0.002;
+    const fullSpineZ = (N * stackGap - T_back) / 2 + 0.001;
+    const closedSpineGeom = trackExtra(new RoundedBoxGeometry(spineW, spineH, fullSpineD, 2, 0.026));
+    closedSpineGeom.translate(-spineW / 2 + 0.006, 0, fullSpineZ);
+    const spineClosedGroup = new THREE.Group();
+    const closedSpineMesh = new THREE.Mesh(closedSpineGeom, spineMat);
+    closedSpineMesh.castShadow = true;
+    closedSpineMesh.receiveShadow = true;
+    spineClosedGroup.add(closedSpineMesh);
+
+    // Two subtle raised dark-crimson binding ribs on the outer wrapped spine crest (State 1, left edge)
+    const ribGeom = trackExtra(new THREE.BoxGeometry(0.016, 0.12, fullSpineD - 0.022));
+    for (const ry of [0.32 * H, -0.32 * H]) {
+      const rib = new THREE.Mesh(ribGeom, crimsonRibMat);
+      rib.position.set(-spineW + 0.006, ry, fullSpineZ);
+      spineClosedGroup.add(rib);
+    }
+    this.book.add(spineClosedGroup);
+    this._spineWrapGroup = spineClosedGroup;
+
+    // Matching right-side closed wrapped spine (State 4, when back cover closes over left stack)
+    const backFullSpineD = (N + 1) * stackGap + T_back + 0.002;
+    const backFullSpineZ = backFullSpineD / 2 + 0.001;
+    const backSpineGeom = trackExtra(new RoundedBoxGeometry(spineW, spineH, backFullSpineD, 2, 0.026));
+    backSpineGeom.translate(spineW / 2 - 0.006, 0, backFullSpineZ);
+    const backSpineClosedGroup = new THREE.Group();
+    const backClosedMesh = new THREE.Mesh(backSpineGeom, spineMat);
+    backClosedMesh.castShadow = true;
+    backClosedMesh.receiveShadow = true;
+    backSpineClosedGroup.add(backClosedMesh);
+    const backRibGeom = trackExtra(new THREE.BoxGeometry(0.016, 0.12, backFullSpineD - 0.022));
+    for (const ry of [0.32 * H, -0.32 * H]) {
+      const rib = new THREE.Mesh(backRibGeom, crimsonRibMat);
+      rib.position.set(spineW - 0.006, ry, backFullSpineZ);
+      backSpineClosedGroup.add(rib);
+    }
+    backSpineClosedGroup.visible = false;
+    this.book.add(backSpineClosedGroup);
+    this._backSpineWrapGroup = backSpineClosedGroup;
+
+    // ── Inner Fore-Edge Crimson Awakening Seam (glows subtly between cover & page block) ──
+    const seamGeo = trackExtra(new THREE.BoxGeometry(0.014, H - 0.06, 0.018));
+    const seamMat = trackExtra(new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff1e38),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+    const seamMesh = new THREE.Mesh(seamGeo, seamMat);
+    seamMesh.position.set(W - 0.004, 0, (N - 0.4) * stackGap);
+    seamMesh.visible = false;
+    this.book.add(seamMesh);
+    this._foreEdgeSeam = seamMesh;
+    this._foreEdgeSeamMat = seamMat;
+
+    // ── Local Dust & Ink Ember Halo around the Comic Footprint ──
+    const emberCount = this._mobile ? 22 : 42;
+    const eCanvas = document.createElement('canvas');
+    eCanvas.width = 24; eCanvas.height = 24;
+    const eCtx = eCanvas.getContext('2d');
+    // Graphic diamond speck (matches comic-editorial language instead of soft blurry circles)
+    eCtx.fillStyle = '#ffffff';
+    eCtx.beginPath();
+    eCtx.moveTo(12, 2); eCtx.lineTo(22, 12); eCtx.lineTo(12, 22); eCtx.lineTo(2, 12);
+    eCtx.closePath();
+    eCtx.fill();
+    const emberTex = trackExtra(new THREE.CanvasTexture(eCanvas));
+    const emberGeo = trackExtra(new THREE.BufferGeometry());
+    const emberPos = new Float32Array(emberCount * 3);
+    const emberCol = new Float32Array(emberCount * 3);
+    const emberMeta = [];
+    const ePal = [
+      new THREE.Color(0xff2342),
+      new THREE.Color(0xe0112b),
+      new THREE.Color(0xf6efe0),
+      new THREE.Color(0xff4a60),
+    ];
+    let eSeed = 9027;
+    const eRand = () => { eSeed = (eSeed * 1664525 + 1013904223) >>> 0; return eSeed / 4294967296; };
+    for (let i = 0; i < emberCount; i++) {
+      const a = (i / emberCount) * Math.PI * 2 + eRand() * 0.4;
+      const rad = 2.05 + eRand() * 1.55;
+      const hOff = eRand() * 1.95;
+      const spd = 0.28 + eRand() * 0.55;
+      emberMeta.push({ a, rad, hOff, spd, phase: eRand() * Math.PI * 2, lift: 0.65 + eRand() * 1.35 });
+      const pc = ePal[i % ePal.length];
+      emberCol[i * 3] = pc.r; emberCol[i * 3 + 1] = pc.g; emberCol[i * 3 + 2] = pc.b;
+      emberPos[i * 3] = Math.cos(a) * rad;
+      emberPos[i * 3 + 1] = 0.12 + hOff * 0.3;
+      emberPos[i * 3 + 2] = Math.sin(a) * rad;
+    }
+    emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+    emberGeo.setAttribute('color', new THREE.BufferAttribute(emberCol, 3));
+    const emberMat = trackExtra(new THREE.PointsMaterial({
+      map: emberTex,
+      size: 0.165,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      vertexColors: true,
+      toneMapped: false,
+    }));
+    const emberPoints = new THREE.Points(emberGeo, emberMat);
+    emberPoints.frustumCulled = false;
+    emberPoints.visible = false;
+    this.scene.add(emberPoints);
+    this._bookEmbers = { points: emberPoints, geo: emberGeo, mat: emberMat, meta: emberMeta, count: emberCount };
+
+    // ── Stage 4: Selective Halftone Pulse Ring & Angular Ink Slash Accents (behind book z < 0) ──
+    const energyGroup = new THREE.Group();
+    energyGroup.position.set(W / 2, 0, -0.16);
+    energyGroup.visible = false;
+    this.book.add(energyGroup);
+
+    const pulseCanvas = document.createElement('canvas');
+    pulseCanvas.width = 512; pulseCanvas.height = 512;
+    const pCtx = pulseCanvas.getContext('2d');
+    const pcx = 256, pcy = 256;
+
+    // Broken graphic halftone arc ring (Ben-Day dots framing the comic silhouette)
+    for (let y = 16; y < 496; y += 15) {
+      for (let x = 16; x < 496; x += 15) {
+        const dx = x - pcx, dy = y - pcy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 140 && dist < 244) {
+          const ang = Math.atan2(dy, dx);
+          // Break ring into dynamic comic editorial clusters (not a generic solid circle!)
+          const sector = Math.sin(ang * 3.0 + 0.6) * 0.5 + 0.5;
+          if (sector > 0.28) {
+            const band = Math.sin(((dist - 140) / 104) * Math.PI);
+            const r = band * 5.2 * (0.45 + 0.55 * sector);
+            if (r > 1.0) {
+              pCtx.fillStyle = (dist > 205) ? '#f6efe0' : '#e0112b';
+              pCtx.beginPath(); pCtx.arc(x, y, r, 0, Math.PI * 2); pCtx.fill();
+            }
+          }
+        }
+      }
+    }
+    // Sharp outer graphic speed ticks
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + (i % 2) * 0.08;
+      if (i % 3 === 0) continue;
+      pCtx.save();
+      pCtx.translate(pcx, pcy);
+      pCtx.rotate(a);
+      pCtx.fillStyle = (i % 4 === 1) ? '#09070d' : '#ff2342';
+      pCtx.beginPath();
+      pCtx.moveTo(182, -4); pCtx.lineTo(252, 0); pCtx.lineTo(182, 6);
+      pCtx.closePath(); pCtx.fill();
+      pCtx.restore();
+    }
+    const pulseTex = trackExtra(new THREE.CanvasTexture(pulseCanvas));
+    pulseTex.colorSpace = THREE.SRGBColorSpace;
+    const pulseMat = trackExtra(new THREE.MeshBasicMaterial({
+      map: pulseTex,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+    const pulseMesh = new THREE.Mesh(trackExtra(new THREE.PlaneGeometry(5.6, 5.6)), pulseMat);
+    pulseMesh.renderOrder = -5;
+    energyGroup.add(pulseMesh);
+
+    // 6 Asymmetric angular ink-splash / crimson slash shards around the book perimeter
+    const slashSpecs = [
+      { pos: [-1.72,  2.12, 0.02], rotZ:  2.36, scale: 0.95, col: 0xe0112b, len: 1.55, w: 0.24 },
+      { pos: [-1.92,  1.65, 0.01], rotZ:  2.72, scale: 0.72, col: 0x09070d, len: 1.25, w: 0.20 },
+      { pos: [ 1.78,  1.95, 0.02], rotZ:  0.64, scale: 0.90, col: 0xf6efe0, len: 1.42, w: 0.16 },
+      { pos: [ 1.98,  1.30, 0.01], rotZ:  0.22, scale: 0.85, col: 0xe0112b, len: 1.48, w: 0.22 },
+      { pos: [-1.88, -1.35, 0.02], rotZ: -2.42, scale: 0.84, col: 0xe0112b, len: 1.32, w: 0.21 },
+      { pos: [ 1.85, -1.42, 0.02], rotZ: -0.68, scale: 0.86, col: 0x09070d, len: 1.36, w: 0.23 },
+    ];
+    const slashMeshes = [];
+    for (const sp of slashSpecs) {
+      const sh = new THREE.Shape();
+      sh.moveTo(-0.12, -sp.w * 0.45);
+      sh.lineTo(sp.len, 0);
+      sh.lineTo(0.18, sp.w * 0.75);
+      sh.lineTo(-0.22, sp.w * 0.15);
+      sh.closePath();
+      const sGeo = trackExtra(new THREE.ShapeGeometry(sh));
+      const sMat = trackExtra(new THREE.MeshBasicMaterial({
+        color: sp.col,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }));
+      const sm = new THREE.Mesh(sGeo, sMat);
+      sm.position.set(...sp.pos);
+      sm.rotation.z = sp.rotZ;
+      sm.scale.setScalar(sp.scale);
+      energyGroup.add(sm);
+      slashMeshes.push({ mesh: sm, mat: sMat, basePos: sp.pos, baseRotZ: sp.rotZ, baseScale: sp.scale });
+    }
+    this._comicEnergy = { group: energyGroup, pulseMesh, pulseMat, slashes: slashMeshes };
 
     // ── Spine Staples ──
     // Two small metallic MeshStandardMaterial staples on the spine at y = ±0.26 * H
@@ -486,6 +1101,8 @@ export class ComicBookExperience {
       color: new THREE.Color(0xd2d6de),
       metalness: 0.85,
       roughness: 0.25,
+      envMap: this._envRT ? this._envRT.texture : null,
+      envMapIntensity: 1.1,
     });
     this._stapleMat = stapleMat;
 
@@ -504,31 +1121,117 @@ export class ComicBookExperience {
     this._staples = [staple1, staple2];
   }
 
-  /* ─── Last Page (in-world CTA) ─── */
+  /* ─── Closing Cover (-Z face of hinged backCoverGroup, BREACH THE RIFT / CTA) ─── */
   _initLastPage() {
-    const lp = createLastPageTexture({ isMobile: this._mobile, renderer: this.renderer });
+    const lp = createLastPageTexture({ renderer: this.renderer });
     this._lastPageHandle = lp;
 
-    // Replace the inside face (+Z, index 4) of the back cover
-    // Upgraded to MeshPhysicalMaterial if coverGloss enabled
-    const useCoverGloss = CONFIG.render.coverGloss !== false;
-    const InsideMatClass = useCoverGloss ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
-    const insideMat = new InsideMatClass({
+    // Velvety matte closing cover matching coverFront (zero un-tonemapped clearcoat glare)
+    const closingMat = new THREE.MeshStandardMaterial({
       map: lp.texture,
       emissiveMap: lp.texture,
       emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: useCoverGloss ? 0.16 : CONFIG.material.emissiveIntensity,
-      roughness: useCoverGloss ? 0.42 : CONFIG.material.roughness,
-      ...(useCoverGloss ? { clearcoat: 0.35, clearcoatRoughness: 0.25 } : {}),
+      emissiveIntensity: 0.14,
+      roughness: 0.92,
+      metalness: 0.0,
       toneMapped: CONFIG.render.pagesToneMapped,
       shadowSide: THREE.DoubleSide,
     });
-    this._lastPageMat = insideMat;
+    this._lastPageMat = closingMat;
 
-    // Dispose the placeholder inside material and swap
-    if (this._boardInsideMat) this._boardInsideMat.dispose();
-    this._boardMaterials[4] = insideMat;
+    // Dispose placeholder & assign to -Z face (index 5), which rotates to face +Z when closed!
+    if (this._boardClosingPlaceholderMat) this._boardClosingPlaceholderMat.dispose();
+    this._boardMaterials[5] = closingMat;
     this.backCoverMesh.material = this._boardMaterials;
+
+    // ── Stage 5: Physically Attached 3D Portal-Preparation Rift & Board Corner Trim ──
+    // Mounted on -Z outer face of backCoverGroup (rotated Y=π) so it swings shut with the cover!
+    const { W, T_back } = CONFIG.book;
+    const H = this._H;
+    const portalGroup = new THREE.Group();
+    portalGroup.position.set(W, 0, -T_back - 0.004);
+    portalGroup.rotation.y = Math.PI;
+    portalGroup.visible = false;
+    this.backCoverGroup.add(portalGroup);
+
+    const portalMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      uniforms: {
+        uPortal: { value: 0 },
+        uTime: { value: 0 },
+        uReduced: { value: 0 },
+      },
+      vertexShader: /* glsl */`
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform float uPortal;
+        uniform float uTime;
+        uniform float uReduced;
+        varying vec2 vUv;
+
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          p.x *= 1.15;
+          float t = (uReduced > 0.5) ? 0.0 : uTime;
+          // Octagonal Chebyshev distance matching coverFront & lastPage portal rift
+          float dOct = max(max(abs(p.x), abs(p.y)), (abs(p.x) + abs(p.y)) * 0.7071);
+          float ang = atan(p.y, p.x);
+
+          float ring1 = smoothstep(0.08, 0.0, abs(dOct - (0.78 + sin(t * 2.4) * 0.025)));
+          float ring2 = smoothstep(0.06, 0.0, abs(dOct - (0.64 - fract(t * 0.25) * 0.09)));
+          float sectors = smoothstep(0.3, 0.85, sin(ang * 8.0 - t * 1.4) * 0.5 + 0.5);
+          float edgeFade = smoothstep(0.99, 0.72, dOct);
+          // Leave inner headline plate 100% crisp & unobstructed by the animated rings
+          float innerClear = smoothstep(0.56, 0.68, dOct);
+          // Soft dark vignette fade inside the middle rect so letters stay sharp
+          float textBoxX = smoothstep(0.68, 0.82, abs(p.x));
+          float textBoxY = smoothstep(0.46, 0.62, abs(p.y));
+          float outsideText = max(textBoxX, textBoxY);
+
+          vec3 crimson = vec3(0.95, 0.07, 0.20);
+          vec3 ivory = vec3(0.98, 0.94, 0.86);
+          vec3 cyan = vec3(0.0, 0.88, 1.0);
+
+          vec3 col = crimson * (ring1 * 0.95 + ring2 * 0.55) + ivory * ring2 * 0.35 + cyan * sectors * ring1 * 0.28;
+          float alpha = clamp((ring1 * 0.60 + ring2 * 0.42) * edgeFade * innerClear * outsideText * uPortal, 0.0, 0.64);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const portalGeo = new THREE.PlaneGeometry(W * 0.86, H * 0.33);
+    const portalMesh = new THREE.Mesh(portalGeo, portalMat);
+    portalMesh.position.set(W * 0.5, H * 0.23, 0.004);
+    portalGroup.add(portalMesh);
+
+    // 4 Crisp physical L-brackets hugging the overhanging corners of the back-cover board
+    const brkMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff2342),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const brkHGeo = new THREE.BoxGeometry(0.42, 0.042, 0.016);
+    const brkVGeo = new THREE.BoxGeometry(0.042, 0.42, 0.016);
+    for (const [sx, sy] of [[0, 1], [1, 1], [0, -1], [1, -1]]) {
+      const bx = sx === 0 ? 0.02 : W - 0.02;
+      const by = sy * (H / 2 - 0.02);
+      const bh = new THREE.Mesh(brkHGeo, brkMat);
+      bh.position.set(bx + (sx === 0 ? 0.20 : -0.20), by, 0.006);
+      const bv = new THREE.Mesh(brkVGeo, brkMat);
+      bv.position.set(bx, by + (sy > 0 ? -0.20 : 0.20), 0.006);
+      portalGroup.add(bh, bv);
+    }
+    this._portalPrep = { group: portalGroup, mat: portalMat, brkMat, geos: [portalGeo, brkHGeo, brkVGeo] };
   }
 
   /* ─── Lights ─── */
@@ -568,6 +1271,14 @@ export class ComicBookExperience {
     this.rimMagenta.position.set(...lights.rimMagentaPos);
     this.rimMagenta.castShadow = false;
     this.scene.add(this.rimMagenta);
+
+    // Stage 2: Local dynamic crimson awakening light (zero extra shadow pass)
+    // Positioned behind/above cover normal (z=-0.35) so zero pink specular glare hits the cover face,
+    // while washing the desk mat, loose papers, keyboard, mouse, monitor bezel, speakers & lamp base!
+    this.bookGlowLight = new THREE.PointLight(0xff1e38, 0, 18, 1.25);
+    this.bookGlowLight.position.set(0, 1.45, -0.35);
+    this.bookGlowLight.castShadow = false;
+    this.scene.add(this.bookGlowLight);
   }
 
   /* ─── Environment ─── */
@@ -620,74 +1331,85 @@ export class ComicBookExperience {
     const stages = CONFIG.stages;
     const rig = CONFIG.rig;
 
-    // ── COVER: 0.00 -> 0.16 ──
-    const cover = stages[0];
-    const coverDur = cover.to - cover.from;
-    tl.to(st, { rigLift: 0.5, duration: coverDur * 0.5 }, cover.from);
-    tl.to(st, { rigTiltX: rig.readingTiltX, duration: coverDur * 0.6 }, cover.from + coverDur * 0.3);
-    tl.to(st, { camElevation: 12 * DEG, duration: coverDur }, cover.from);
-    tl.to(st, { landSpanPages: 1.35, landDistMul: 1.0, duration: coverDur }, cover.from);
-    tl.to(st, { portSpanPages: 1.08, portFocusX: 0, portDistMul: 1.0, duration: coverDur }, cover.from);
+    // ── STAGES A–C: INTRO, APPROACH & PHYSICAL BOOK AWAKENING (0.00 -> 0.36) ──
+    const intro = stages[0];
+    // Camera spline progresses continuously across A (0.00-0.10), B (0.10-0.24), C (0.24-0.36)
+    tl.to(st, { introT: 0.28, duration: 0.10, ease: 'power1.inOut' }, 0.00);
+    tl.to(st, { introT: 0.67, duration: 0.14, ease: 'power2.inOut' }, 0.10);
+    tl.to(st, { introT: 0.86, duration: 0.07, ease: 'power2.inOut' }, 0.24);
+    tl.to(st, { introT: 1.00, duration: 0.05, ease: 'power2.out' },   0.31);
 
-    // ── SPREAD 01: 0.16 -> 0.35 ──
+    // Book remains flat & quiet from 0.00 -> 0.14, then trembles & awakens crimson glow (0.14 -> 0.24)
+    tl.to(st, { crimsonAmt: 0.48, duration: 0.09, ease: 'power2.inOut' }, 0.14);
+    tl.to(st, { signalAmt: 0.52,  duration: 0.09, ease: 'power2.inOut' }, 0.15);
+    tl.to(st, { tremorAmt: 1.0,   duration: 0.04, ease: 'power2.in' },    0.16);
+    tl.to(st, { tremorAmt: 0.0,   duration: 0.04, ease: 'power2.out' },   0.22);
+    tl.to(st, { awakeAmt: 0.35,   duration: 0.08, ease: 'power2.inOut' }, 0.16);
+    tl.to(st, { rigTiltX: -1.40, rigLift: 0.08, duration: 0.08, ease: 'power2.inOut' }, 0.16);
+
+    // Physical lift, upright pitch overshoot & slight yaw turn toward approaching camera (0.24 -> 0.32)
+    tl.to(st, { rigLift: 0.66,    duration: 0.08, ease: 'power2.out' },   0.24);
+    tl.to(st, { rigTiltX: -0.17,  duration: 0.08, ease: 'power2.inOut' }, 0.24);
+    tl.to(st, { rigYaw: 0.18,     duration: 0.08, ease: 'power2.inOut' }, 0.24);
+    tl.to(st, { rigRollZ: 0.035,  duration: 0.08, ease: 'power2.inOut' }, 0.24);
+    tl.to(st, { awakeAmt: 1.0,    duration: 0.08, ease: 'power2.out' },   0.24);
+    tl.to(st, { crimsonAmt: 1.0,  duration: 0.07, ease: 'power2.out' },   0.23);
+    tl.to(st, { signalAmt: 1.0,   duration: 0.07, ease: 'power2.out' },   0.23);
+    tl.to(st, { energyPop: 1.0,   duration: 0.08, ease: 'power2.out' },   0.19);
+    tl.to(st, { energyPop: 0.20,  duration: 0.07, ease: 'power2.inOut' }, 0.27);
+    tl.to(st, { energyPop: 0.0,   duration: 0.07, ease: 'power2.inOut' }, 0.34);
+
+    // Elastic settle into frontal reading posture (0.32 -> 0.36); room cyan/violet gradually returns
+    tl.to(st, { rigLift: 0.50,    duration: 0.04, ease: 'power2.inOut' }, 0.32);
+    tl.to(st, { rigTiltX: rig.readingTiltX, duration: 0.04, ease: 'power2.inOut' }, 0.32);
+    tl.to(st, { rigYaw: 0.0,      duration: 0.04, ease: 'power2.inOut' }, 0.32);
+    tl.to(st, { rigRollZ: 0.0,    duration: 0.04, ease: 'power2.inOut' }, 0.32);
+    tl.to(st, { awakeAmt: 0.65,   duration: 0.04, ease: 'power2.inOut' }, 0.32);
+    tl.to(st, { crimsonAmt: 0.36, duration: 0.18, ease: 'power2.inOut' }, 0.32);
+    tl.to(st, { signalAmt: 0.22,  duration: 0.22, ease: 'power2.inOut' }, 0.34);
+    tl.to(st, { crimsonAmt: 0.20, duration: 0.18, ease: 'sine.inOut' },   0.50);
+    tl.to(st, { signalAmt: 0.10,  duration: 0.16, ease: 'sine.inOut' },   0.56);
+    tl.to(st, { crimsonAmt: 0.72, duration: 0.14, ease: 'power2.inOut' }, 0.74);
+    tl.to(st, { signalAmt: 0.68,  duration: 0.14, ease: 'power2.inOut' }, 0.74);
+
+    // ── STATE 2 / SPREAD 01: 0.36 -> 0.54 (leaf0 turns: Page 1 ORIGIN [L] + Page 2 ARENA [R]) ──
     const s1 = stages[1];
-    // Sub-beat 1: Turn (+0.00 to +0.07)
-    tl.to(st, { leaf0: 1, duration: 0.07 }, s1.from);
-    tl.to(st, { openAmt: 1, duration: 0.07 }, s1.from);
-    tl.to(st, { portFocusX: -0.50, portSpanPages: 1.02, portDistMul: 1.0, duration: 0.07 }, s1.from);
-    tl.to(st, { landFocusX: 0, landSpanPages: 2.15, landDistMul: 1.0, duration: 0.07 }, s1.from);
-    tl.to(st, { camElevation: 8 * DEG, duration: 0.07 }, s1.from);
-    // Sub-beat 2: Left-Page Read Hold (+0.07 to +0.11) -> hold still
-    // Sub-beat 3: Spine Pan (+0.11 to +0.16)
-    tl.to(st, { portFocusX: 0.50, duration: 0.05 }, s1.from + 0.11);
-    // Sub-beat 4: Right-Page Read Hold (+0.16 to +0.19) -> hold still
+    tl.to(st, { leaf0: 1, duration: 0.09 }, s1.from);
+    tl.to(st, { openAmt: 1, duration: 0.09 }, s1.from);
+    tl.to(st, { landFocusX: 0, landSpanPages: 2.15, landDistMul: 1.0, duration: 0.09 }, s1.from);
+    tl.to(st, { camElevation: 8 * DEG, duration: 0.09 }, s1.from);
+    tl.to(st, { camAzimuth: 1.4 * DEG, duration: 0.09, ease: 'sine.inOut' }, s1.from + 0.09);
+    tl.to(st, { portFocusX: -0.50, portSpanPages: 1.02, portDistMul: 1.0, duration: 0.09 }, s1.from);
+    tl.to(st, { portFocusX: 0.50, duration: 0.055 }, s1.from + 0.11);
 
-    // ── SPREAD 02: 0.35 -> 0.54 ──
+    // ── STATE 3 / SPREAD 02: 0.54 -> 0.72 (leaf1 turns: Page 3 TECH & ART [L] + Page 4 CALLOUT [R]) ──
     const s2 = stages[2];
-    // Sub-beat 1: Turn (+0.00 to +0.07)
-    tl.to(st, { leaf1: 1, duration: 0.07 }, s2.from);
-    tl.to(st, { portFocusX: -0.50, portSpanPages: 1.02, portDistMul: 1.0, duration: 0.07 }, s2.from);
-    tl.to(st, { camAzimuth: 1.5 * DEG, duration: 0.07 }, s2.from);
-    // Sub-beat 2: Left-Page Read Hold (+0.07 to +0.11) -> hold still
-    // Sub-beat 3: Spine Pan (+0.11 to +0.16)
-    tl.to(st, { portFocusX: 0.50, duration: 0.05 }, s2.from + 0.11);
-    tl.to(st, { camAzimuth: 0, duration: 0.05 }, s2.from + 0.11);
-    // Sub-beat 4: Right-Page Read Hold (+0.16 to +0.19) -> hold still
+    tl.to(st, { leaf1: 1, duration: 0.09 }, s2.from);
+    tl.to(st, { camAzimuth: -1.4 * DEG, duration: 0.09 }, s2.from);
+    tl.to(st, { landSpanPages: 2.10, duration: 0.09 }, s2.from);
+    tl.to(st, { camAzimuth: 0.0, duration: 0.09, ease: 'sine.inOut' }, s2.from + 0.09);
+    tl.to(st, { portFocusX: -0.50, portSpanPages: 1.02, portDistMul: 1.0, duration: 0.09 }, s2.from);
+    tl.to(st, { portFocusX: 0.50, duration: 0.055 }, s2.from + 0.11);
 
-    // ── SPREAD 03: 0.54 -> 0.73 ──
+    // ── STATE 4 / CLOSING COVER: 0.72 -> 0.90 (backCoverGroup closes shut -> BREACH THE RIFT / CTA) ──
     const s3 = stages[3];
-    // Sub-beat 1: Turn (+0.00 to +0.07)
-    tl.to(st, { leaf2: 1, duration: 0.07 }, s3.from);
-    tl.to(st, { portFocusX: -0.50, portSpanPages: 1.02, portDistMul: 1.0, duration: 0.07 }, s3.from);
-    tl.to(st, { camAzimuth: -2.0 * DEG, duration: 0.07 }, s3.from);
-    // Sub-beat 2: Left-Page Read Hold (+0.07 to +0.11) -> hold still
-    // Sub-beat 3: Spine Pan (+0.11 to +0.16)
-    tl.to(st, { portFocusX: 0.50, duration: 0.05 }, s3.from + 0.11);
-    tl.to(st, { camAzimuth: 0, duration: 0.05 }, s3.from + 0.11);
-    // Sub-beat 4: Right-Page Read Hold (+0.16 to +0.19) -> hold still
+    tl.to(st, { closeAmt: 1, duration: 0.12, ease: 'power2.inOut' }, s3.from + 0.02);
+    tl.to(st, { portalAmt: 1.0, duration: 0.09, ease: 'power2.inOut' }, s3.from + 0.09);
+    // Centered single-page hero framing (no empty right-hand page!)
+    tl.to(st, { landFocusX: 0.0, landSpanPages: 1.24, landDistMul: 1.0, duration: 0.12 }, s3.from + 0.02);
+    tl.to(st, { camElevation: 5 * DEG, camAzimuth: 0, duration: 0.12 }, s3.from + 0.02);
+    tl.to(st, { portFocusX: 0.0, portSpanPages: 1.04, portDistMul: 1.0, duration: 0.12 }, s3.from + 0.02);
 
-    // ── CLIMAX: 0.73 -> 0.92 ──
-    const s4 = stages[4];
-    // Sub-beat 1: Turn (+0.00 to +0.07)
-    tl.to(st, { leaf3: 1, duration: 0.07 }, s4.from);
-    tl.to(st, { portFocusX: -0.50, portSpanPages: 1.02, portDistMul: 1.0, duration: 0.07 }, s4.from);
-    tl.to(st, { landFocusX: 0.35, landSpanPages: 1.6, landDistMul: 1.0, duration: 0.16 }, s4.from);
-    tl.to(st, { camElevation: 4 * DEG, camAzimuth: 0, duration: 0.16 }, s4.from);
-    // Sub-beat 2: Left-Page Read Hold (+0.07 to +0.11) -> hold still
-    // Sub-beat 3: Spine Pan (+0.11 to +0.16) — glides to right page, portSpanPages -> 1.0
-    tl.to(st, { portFocusX: 0.50, portSpanPages: 1.0, duration: 0.05 }, s4.from + 0.11);
-    // Sub-beat 4: Right-Page Read Hold (+0.16 to +0.19) -> hold still
+    // ── HOLD: 0.90 -> 1.00 — empty tween pads duration to exactly 1.0 ──
+    const holdStart = s3.to;
+    tl.to({}, { duration: 1.0 - holdStart }, holdStart);
 
-    // ── HOLD: 0.92 -> 1.00 — empty tween pads duration to exactly 1.0 ──
-    const holdStart = s4.to;
-    tl.to({}, { duration: CONFIG.scroll.hold }, holdStart);
-
-    // ScrollTrigger
+    // ScrollTrigger (reduced scrub removes Lenis double-damping lag)
     this._scrollTrigger = ScrollTrigger.create({
       trigger: this.scrollTrack,
       start: 'top top',
       end: 'bottom bottom',
-      scrub: CONFIG.scroll.scrub,
+      scrub: reduced ? CONFIG.scroll.scrubReduced : CONFIG.scroll.scrub,
       animation: tl,
     });
 
@@ -696,7 +1418,7 @@ export class ComicBookExperience {
       if (this._disposed) return;
       this.lenis.raf(time * 1000);
       const rawDt = deltaTime / 1000;
-      this._tick(Math.min(rawDt, 0.05));
+      this._tick(Math.min(rawDt, 0.05), deltaTime);
     };
     gsap.ticker.add(this._tickerFn);
   }
@@ -710,9 +1432,9 @@ export class ComicBookExperience {
     this._onWindowResize = () => {
       if (this._disposed) return;
       this._canvasRect = this.canvas.getBoundingClientRect();
+      ScrollTrigger.refresh();
     };
     window.addEventListener('resize', this._onWindowResize, { passive: true });
-    window.addEventListener('scroll', this._onWindowResize, { passive: true });
 
     this._resizeObserver = new ResizeObserver((entries) => {
       if (this._disposed) return;
@@ -750,57 +1472,222 @@ export class ComicBookExperience {
   /* ═══════════════════════════════════════════════════════════════════════════
      Per-Frame Tick
      ═══════════════════════════════════════════════════════════════════════════ */
-  _tick(dt) {
+  _tick(dt, rawMs = dt * 1000) {
     const st = this.state;
-    const { W, T_back } = CONFIG.book;
+    const { W, T_back, stackGap } = CONFIG.book;
     const H = this._H;
-    const N = 4;
+    const N = this._leafCount || 2;
     const now = performance.now() * 0.001;
 
     // ── Smoothed progress ──
     const p = this._tl.progress();
 
     // ── Idle breathing (muted at rest and disabled in reduced-motion) ──
-    const liftFactor = smoothstepRange(0, 0.5, st.rigLift);
+    const liftFactor = smoothstepRange(0.25, 0.50, st.rigLift);
     const idleBob = this._reducedMotion ? 0 : Math.sin(now * 1.2) * 0.012 * liftFactor;
     const idleSway = this._reducedMotion ? 0 : Math.sin(now * 0.7) * 0.004 * liftFactor;
 
-    // ── Rig transform ──
+    // ── Pre-wake tremor (Stage B -> C, suppressed under reduced motion) ──
+    const trem = this._reducedMotion ? 0 : st.tremorAmt;
+    const tremX = trem * Math.sin(now * 46) * 0.022;
+    const tremZ = trem * Math.cos(now * 53) * 0.016;
+    const tremRoll = trem * Math.sin(now * 39) * 0.014;
+
+    // ── Rig transform (YXZ order) ──
     const rx = st.rigTiltX;
+    const rz = st.rigRollZ + tremRoll;
     this.rig.rotation.x = rx;
     this.rig.rotation.y = st.rigYaw + idleSway;
+    this.rig.rotation.z = rz;
 
-    // Desk clearance
-    const minY = (H / 2) * Math.abs(Math.cos(rx)) + T_back * Math.abs(Math.sin(rx));
+    // Desk clearance guard (accounts for pitch AND roll so no corner clips y = 0)
+    const minY = (H / 2) * Math.abs(Math.cos(rx))
+      + T_back * Math.abs(Math.sin(rx))
+      + (W / 2) * Math.abs(Math.sin(rz));
+    this.rig.position.x = tremX;
     this.rig.position.y = Math.max(minY, st.rigLift + minY) + idleBob;
+    this.rig.position.z = tremZ;
 
-    // ── Re-center ──
-    this.book.position.x = -(W / 2) * (1 - smoothstep(st.openAmt));
+    // One-shot ink burst as the book lifts off the desk
+    if (!this._liftBurstFired && this._lastP < 0.245 && p >= 0.245) {
+      this._liftBurstFired = true;
+      if (!this._reducedMotion && this.env && typeof this.env.triggerBurst === 'function') {
+        this._turnEnergy = Math.max(this._turnEnergy, 0.8);
+        this.env.triggerBurst(this.rig.position.y);
+      }
+    } else if (p < 0.20) {
+      this._liftBurstFired = false;
+    }
+    this._lastP = p;
 
-    // ── Update leaves & track per-leaf phase for tactile turn juice ──
-    const leafTs = [st.leaf0, st.leaf1, st.leaf2, st.leaf3];
+    // ── Re-center: State 1 (-W/2) -> States 2–3 (0) -> State 4 closed back cover (+W/2) ──
+    this.book.position.x = -(W / 2) * (1 - smoothstep(st.openAmt)) + (W / 2) * smoothstep(st.closeAmt);
+
+    // ── Hinged Closing Cover (physically closes left over Page 3, flipping -Z cover to face +Z!) ──
+    if (this.backCoverGroup) {
+      const c = Math.max(0, Math.min(1, st.closeAmt));
+      this.backCoverGroup.rotation.y = -Math.PI * c;
+      const zClosed = (N + 1) * stackGap;
+      this.backCoverGroup.position.z = lerp(0, zClosed, smoothstep(c)) + 0.07 * Math.sin(Math.PI * c);
+    }
+
+    // ── Stage 1: Controlled crimson cover glow, fore-edge seam & local dust/ink embers ──
+    const cAmt = Math.max(0, Math.min(1, st.crimsonAmt));
+    const coverMat = this._pageMatMap.get('coverFront');
+    if (coverMat) {
+      this._tmpColor.lerpColors(this._coverEmissiveBase, this._coverEmissiveAwake, cAmt * 0.42);
+      coverMat.emissive.copy(this._tmpColor);
+      coverMat.emissiveIntensity = 0.14 + cAmt * 0.06;
+    }
+
+    // ── Stage 2: Dynamic crimson desk illumination + subtle room rim contrast shift ──
+    if (this.bookGlowLight) {
+      const glowPulse = this._reducedMotion ? 1.0 : (0.92 + 0.08 * Math.sin(now * 4.8));
+      const glowBoost = Math.max(cAmt, this._turnEnergy * 0.60);
+      this.bookGlowLight.position.set(
+        this.rig.position.x * 0.4,
+        Math.min(2.25, this.rig.position.y * 0.48 + 0.65),
+        -0.18,
+      );
+      this.bookGlowLight.intensity = glowBoost * 22.0 * glowPulse;
+      this._tmpColor.lerpColors(this._bookGlowBaseColor, this._bookGlowPortalColor, st.portalAmt * 0.65);
+      this.bookGlowLight.color.copy(this._tmpColor);
+    }
+
+    // ── Stage 4: Selective halftone pulse ring & stepped ink slash accents ──
+    if (this._comicEnergy) {
+      const { group, pulseMesh, pulseMat, slashes } = this._comicEnergy;
+      const eAmp = Math.max(st.energyPop, this._turnEnergy * 0.85, st.portalAmt * 0.55);
+      group.visible = eAmp > 0.03;
+      if (group.visible) {
+        // Track single closed front (W/2), open spread (0), and single closed closing cover (-W/2)
+        group.position.x = lerp(W / 2, 0, smoothstep(st.openAmt)) - (W / 2) * smoothstep(st.closeAmt);
+        const openScaleX = 1 + smoothstep(st.openAmt) * (1 - smoothstep(st.closeAmt)) * 0.52;
+        const stepT = this._reducedMotion ? 0 : Math.floor(now * 12.0) / 12.0;
+        const stepJit = this._reducedMotion ? 0 : Math.sin(stepT * 17.0) * 0.045;
+        const pScale = (0.78 + eAmp * 0.36 + stepJit * 0.5);
+        pulseMesh.scale.set(pScale * openScaleX, pScale, 1);
+        pulseMesh.rotation.z = stepT * 0.22 + st.openAmt * 0.35;
+        pulseMat.opacity = Math.min(0.88, eAmp * 0.82);
+
+        for (let i = 0; i < slashes.length; i++) {
+          const s = slashes[i];
+          const burstDist = 0.25 + eAmp * 0.48;
+          const wobble = this._reducedMotion ? 0 : Math.sin(stepT * 13.0 + i * 1.9) * 0.06;
+          s.mesh.position.set(
+            s.basePos[0] * (1 + (openScaleX - 1) * 0.92 + burstDist * 0.22),
+            s.basePos[1] * (1 + burstDist * 0.14),
+            s.basePos[2],
+          );
+          s.mesh.rotation.z = s.baseRotZ + wobble;
+          s.mesh.scale.setScalar(s.baseScale * (0.55 + eAmp * 0.62));
+          s.mat.opacity = Math.min(0.95, eAmp * 0.92);
+        }
+      }
+    }
+
+    // ── Stage 5: Physically attached portal rift & board corner trim on final page ──
+    if (this._portalPrep) {
+      const pAmt = smoothstepRange(0.08, 0.92, st.portalAmt);
+      this._portalPrep.group.visible = pAmt > 0.02;
+      if (this._portalPrep.group.visible) {
+        this._portalPrep.mat.uniforms.uPortal.value = pAmt;
+        this._portalPrep.mat.uniforms.uTime.value = now;
+        this._portalPrep.mat.uniforms.uReduced.value = this._reducedMotion ? 1.0 : 0.0;
+        const brkPulse = this._reducedMotion ? 1.0 : (0.85 + 0.15 * Math.sin(now * 3.8));
+        this._portalPrep.brkMat.opacity = pAmt * 0.78 * brkPulse;
+      }
+    }
+    if (this.rimCyan) {
+      // Temporarily softens cool cyan rim during awakening peak, then restores cyan identity in reading
+      this.rimCyan.intensity = CONFIG.lights.rimCyanIntensity * (1 - cAmt * 0.22);
+    }
+    if (this.rimMagenta) {
+      this._tmpColor.lerpColors(this._rimMagentaBaseColor, this._rimMagentaWarmColor, cAmt * 0.72);
+      this.rimMagenta.color.copy(this._tmpColor);
+      this.rimMagenta.intensity = CONFIG.lights.rimMagentaIntensity * (1 + cAmt * 0.28);
+    }
+    if (this._foreEdgeSeam && this._foreEdgeSeamMat) {
+      const seamAlpha = (st.leaf0 < 0.025) ? smoothstepRange(0.08, 0.75, cAmt) * 0.85 : 0;
+      const seamPulse = this._reducedMotion ? 1.0 : (0.85 + 0.15 * Math.sin(now * 9.0));
+      this._foreEdgeSeam.visible = seamAlpha > 0.02;
+      this._foreEdgeSeamMat.opacity = seamAlpha * seamPulse;
+    }
+    if (this._bookEmbers) {
+      const { points, geo, mat, meta, count } = this._bookEmbers;
+      const eVis = smoothstepRange(0.08, 0.45, cAmt) * (1 - smoothstepRange(0.55, 0.72, p) * 0.55);
+      points.visible = eVis > 0.02;
+      if (points.visible) {
+        mat.opacity = Math.min(0.85, eVis * 0.82);
+        const posArr = geo.attributes.position.array;
+        const baseY = this.rig.position.y - 0.10;
+        const tAnim = this._reducedMotion ? 0 : now;
+        for (let i = 0; i < count; i++) {
+          const m = meta[i];
+          const ang = m.a + tAnim * m.spd * 0.35;
+          const rMul = 0.85 + 0.34 * cAmt + (this._reducedMotion ? 0 : Math.sin(tAnim * 1.4 + m.phase) * 0.08);
+          const yCycle = ((m.hOff + tAnim * 0.38 * m.spd) % 2.4);
+          posArr[i * 3] = Math.cos(ang) * m.rad * rMul;
+          posArr[i * 3 + 1] = Math.max(0.18, baseY * 0.45 + yCycle * m.lift * (0.55 + 0.45 * cAmt));
+          posArr[i * 3 + 2] = Math.sin(ang) * m.rad * rMul * 0.82;
+        }
+        geo.attributes.position.needsUpdate = true;
+      }
+    }
+
+    // ── Physical binding dynamics (page-block heights, cover lip & wrapped spine) ──
+    if (this._frontCoverLip) {
+      const lipScale = 1 - smoothstepRange(0.0, 0.032, st.leaf0);
+      this._frontCoverLip.visible = lipScale > 0.04;
+      this._frontCoverLip.scale.z = Math.max(0.001, lipScale);
+    }
+    if (this._spineWrapGroup || this._backSpineWrapGroup) {
+      const isFrontClosed = st.leaf0 <= 0.012 && st.closeAmt <= 0.01;
+      const isBackClosed = st.closeAmt >= 0.985;
+      if (this._spineWrapGroup) this._spineWrapGroup.visible = isFrontClosed;
+      if (this._backSpineWrapGroup) this._backSpineWrapGroup.visible = isBackClosed;
+      if (this.spineMesh) this.spineMesh.visible = !isFrontClosed && !isBackClosed;
+      if (this._staples) {
+        for (const sp of this._staples) sp.visible = !isBackClosed;
+      }
+    }
+    if (this._rightPageBlock) {
+      const rCount = (st.closeAmt > 0.02)
+        ? 0
+        : Math.max(0, 1 - smoothstepRange(0.02, 0.42, st.leaf1));
+      this._rightPageBlock.visible = rCount > 0.05;
+      this._rightPageBlock.scale.z = Math.max(0.001, rCount);
+    }
+    if (this._leftPageBlock) {
+      const lCount = smoothstepRange(0.75, 0.99, st.leaf0)
+        + smoothstepRange(0.75, 0.99, st.leaf1);
+      this._leftPageBlock.visible = lCount > 0.05;
+      this._leftPageBlock.scale.z = Math.max(0.001, lCount / N);
+    }
+
+    // ── Update leaves & track per-leaf + closing-cover phase for tactile turn juice ──
+    const leafTs = [st.leaf0, st.leaf1];
 
     if (!this._turnTrackingReady) {
       this._turnTrackingReady = true;
       for (let i = 0; i < N; i++) {
         this._prevLeafT[i] = leafTs[i];
       }
+      this._prevCloseAmt = st.closeAmt;
     } else {
       for (let i = 0; i < N; i++) {
         const curT = leafTs[i];
         const prevT = this._prevLeafT[i];
         if (Math.abs(curT - prevT) > 1e-5) {
-          // Crosses t = 0.5: set turnEnergy = 1, pulse key light +18% for ~160ms, trigger burst
           if ((prevT < 0.5 && curT >= 0.5) || (prevT > 0.5 && curT <= 0.5)) {
             if (!this._reducedMotion) {
               this._turnEnergy = 1;
               this._keyLightPulseTimer = 0.16;
               if (this.env && typeof this.env.triggerBurst === 'function') {
-                this.env.triggerBurst();
+                this.env.triggerBurst(this.rig.position.y);
               }
             }
           }
-          // Lands at t <= 0.01 or t >= 0.99: camera micro-settle (0.007 rad peak, 220ms decay, x0.5 mobile)
           if ((prevT > 0.01 && curT <= 0.01) || (prevT < 0.99 && curT >= 0.99)) {
             if (!this._reducedMotion) {
               this._settleTimer = 0.22;
@@ -810,13 +1697,38 @@ export class ComicBookExperience {
           this._prevLeafT[i] = curT;
         }
       }
+      // Closing cover midpoint burst + landing micro-settle
+      if (Math.abs(st.closeAmt - this._prevCloseAmt) > 1e-5) {
+        if ((this._prevCloseAmt < 0.5 && st.closeAmt >= 0.5) || (this._prevCloseAmt > 0.5 && st.closeAmt <= 0.5)) {
+          if (!this._reducedMotion) {
+            this._turnEnergy = 1;
+            this._keyLightPulseTimer = 0.16;
+            if (this.env && typeof this.env.triggerBurst === 'function') {
+              this.env.triggerBurst(this.rig.position.y);
+            }
+          }
+        }
+        if ((this._prevCloseAmt > 0.01 && st.closeAmt <= 0.01) || (this._prevCloseAmt < 0.99 && st.closeAmt >= 0.99)) {
+          if (!this._reducedMotion) {
+            this._settleTimer = 0.22;
+            this._settleAmp = 0.007 * (this._mobile ? 0.5 : 1.0);
+          }
+        }
+        this._prevCloseAmt = st.closeAmt;
+      }
     }
+
+    const flutterBase = (this._reducedMotion || st.leaf0 > 0.015)
+      ? 0
+      : (st.tremorAmt * 0.026 * (0.6 + 0.4 * Math.sin(now * 28)) + cAmt * 0.008 * (1 - smoothstep(st.openAmt)));
 
     for (let i = 0; i < N; i++) {
       const t = leafTs[i];
-      if (Math.abs(t - this._leafPrev[i]) < 1e-6) continue;
+      const f = (i === 0) ? -flutterBase : (i === 1 ? -flutterBase * 0.42 : 0);
+      if (Math.abs(t - this._leafPrev[i]) < 1e-6 && Math.abs(f - this._leafFlutterPrev[i]) < 1e-5) continue;
       this._leafPrev[i] = t;
-      this._updateLeaf(i, t);
+      this._leafFlutterPrev[i] = f;
+      this._updateLeaf(i, t, f);
     }
 
     // ── Decay turnEnergy, key light pulse, and landing micro-settle ──
@@ -878,13 +1790,30 @@ export class ComicBookExperience {
         time: now,
         progress: p,
         rigLift: st.rigLift,
+        awakeAmt: st.awakeAmt,
+        crimsonAmt: cAmt,
+        signalAmt: st.signalAmt,
+        energyPop: st.energyPop,
+        portalAmt: st.portalAmt,
         ctaAmount: this._ctaAmount,
         turnEnergy: this._turnEnergy,
+        reducedMotion: this._reducedMotion,
       });
     }
 
     // ── Render ──
     this.renderer.render(this.scene, this.camera);
+
+    if (!this._firstFrameRecorded) {
+      this._firstFrameRecorded = true;
+      this._firstFrameMs = Math.round(performance.now() - this._startTimeMs);
+      this._publishPerfAttrs();
+    }
+    this._recordFramePerf(rawMs);
+    if (this._perfEnabled && now - this._lastPerfPublish > 0.5) {
+      this._lastPerfPublish = now;
+      this._publishPerfAttrs();
+    }
   }
 
   /* ─── Callbacks with labelAt-based switching ─── */
@@ -911,10 +1840,10 @@ export class ComicBookExperience {
   }
 
   /* ─── Leaf update ─── */
-  _updateLeaf(i, t) {
+  _updateLeaf(i, t, edgeFlutter = 0) {
     const leaf = this.leaves[i];
     const { W, stackGap, segments } = CONFIG.book;
-    const N = 4;
+    const N = this._leafCount || 2;
     const cols = segments.x + 1;
     const rows = segments.y + 1;
 
@@ -929,15 +1858,16 @@ export class ComicBookExperience {
     const stiff = CONFIG.curl.stiff[i];
     const p_pow = CONFIG.curl.p;
     const envelope = Math.sin(Math.PI * t);
-    const curlAmp = A * stiff * envelope;
+    // Negative edgeFlutter lifts the fore-edge gently toward +Z (away from lower leaves)
+    const curlAmp = A * stiff * envelope + edgeFlutter;
 
     const posAttr = leaf.geom.attributes.position;
     const pos = posAttr.array;
     const orig = leaf.origPos;
     const dx = W / segments.x;
 
-    const colX = new Float32Array(cols);
-    const colZ = new Float32Array(cols);
+    const colX = this._colX;
+    const colZ = this._colZ;
     colX[0] = 0;
     colZ[0] = 0;
 
@@ -963,28 +1893,39 @@ export class ComicBookExperience {
     leaf.geom.computeVertexNormals();
   }
 
-  /* ─── Camera (Part C — responsive per-stage framing & pointer parallax) ─── */
-  _updateCamera(st, now) {
+  /* ─── Camera (Dual Stage A–C Spline -> Responsive Stage D Reading Solver) ─── */
+  _sampleFov(t, fovs) {
+    const keys = this._fovKeys;
+    if (t <= 0) return fovs[0];
+    if (t >= 1) return fovs[fovs.length - 1];
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (t >= keys[i] && t <= keys[i + 1]) {
+        const local = (t - keys[i]) / (keys[i + 1] - keys[i]);
+        return lerp(fovs[i], fovs[i + 1], smoothstep(local));
+      }
+    }
+    return fovs[fovs.length - 1];
+  }
+
+  _updateCamera(st) {
+    // DEV-only close-up inspection preset (?inspect=...) — stripped from production builds
+    if (import.meta.env.DEV && this._inspectTarget) {
+      const p = this._inspectTarget;
+      if (Math.abs(p.fov - this._lastFov) > 1e-3) {
+        this._lastFov = p.fov;
+        this.camera.fov = p.fov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.set(p.pos[0], p.pos[1], p.pos[2]);
+      this.camera.lookAt(p.tgt[0], p.tgt[1], p.tgt[2]);
+      return;
+    }
+
     const { W } = CONFIG.book;
     const H = this._H;
-    const fov = CONFIG.camera.fov;
     const aspect = this.camera.aspect;
-
-    // Aspect blend: 0=landscape, 1=portrait
+    // Aspect blend: 0 = landscape, 1 = portrait
     const b = smoothstepRange(1.15, 0.75, aspect);
-
-    const marginY = CONFIG.camera.marginY;
-    const marginX = lerp(CONFIG.camera.marginXLand, CONFIG.camera.marginXPort, b);
-
-    // Blend landscape/portrait channels
-    const spanPages = lerp(st.landSpanPages, st.portSpanPages, b);
-    const focusX = lerp(st.landFocusX, st.portFocusX, b);
-    const distMul = lerp(st.landDistMul, st.portDistMul, b);
-
-    const halfFovTan = Math.tan(fov * 0.5 * DEG);
-    const distV = (H * marginY * 0.5) / halfFovTan;
-    const distH = (spanPages * W * marginX * 0.5) / (halfFovTan * aspect);
-    const dist = distMul * Math.max(distV, distH);
 
     // Desktop pointer parallax lerp
     if (this._hasFinePointer && !this._reducedMotion) {
@@ -994,6 +1935,79 @@ export class ComicBookExperience {
       this._currentParallaxAzim = 0;
       this._currentParallaxElev = 0;
     }
+
+    if (st.introT < 0.9999) {
+      const t = Math.max(0, Math.min(1, st.introT));
+      this._deskPosCurve.getPoint(t, this._tmpLandPos);
+      this._deskTgtCurve.getPoint(t, this._tmpLandTgt);
+      this._portPosCurve.getPoint(t, this._tmpPortPos);
+      this._portTgtCurve.getPoint(t, this._tmpPortTgt);
+
+      // Adjust final endpoint dynamically for exact aspect match so handoff at p=0.36 has zero pop
+      const edgeBlend = smoothstepRange(0.84, 1.0, t);
+      if (edgeBlend > 0) {
+        const halfFovTan = Math.tan(CONFIG.camera.fov * 0.5 * DEG);
+        const marginX = lerp(CONFIG.camera.marginXLand, CONFIG.camera.marginXPort, b);
+        const spanPages = lerp(1.35, 1.08, b);
+        const distV = (H * CONFIG.camera.marginY * 0.5) / halfFovTan;
+        const distH = (spanPages * W * marginX * 0.5) / (halfFovTan * aspect);
+        const exactDist = Math.max(distV, distH);
+        const elev = 12 * DEG;
+        const exactY = this._handoffTargetY;
+        const exactCamY = exactY + exactDist * Math.sin(elev);
+        const exactCamZ = exactDist * Math.cos(elev);
+
+        this._tmpCamPos.lerpVectors(this._tmpLandPos, this._tmpPortPos, b);
+        this._tmpCamTgt.lerpVectors(this._tmpLandTgt, this._tmpPortTgt, b);
+        this._tmpCamPos.x = lerp(this._tmpCamPos.x, 0, edgeBlend);
+        this._tmpCamPos.y = lerp(this._tmpCamPos.y, exactCamY, edgeBlend);
+        this._tmpCamPos.z = lerp(this._tmpCamPos.z, exactCamZ, edgeBlend);
+        this._tmpCamTgt.x = lerp(this._tmpCamTgt.x, 0, edgeBlend);
+        this._tmpCamTgt.y = lerp(this._tmpCamTgt.y, exactY, edgeBlend);
+        this._tmpCamTgt.z = lerp(this._tmpCamTgt.z, 0, edgeBlend);
+      } else {
+        this._tmpCamPos.lerpVectors(this._tmpLandPos, this._tmpPortPos, b);
+        this._tmpCamTgt.lerpVectors(this._tmpLandTgt, this._tmpPortTgt, b);
+      }
+
+      // 1.25x pointer parallax strictly in the initial room/awakening scene,
+      // blending smoothly back to 1.0x across the reading handoff (edgeBlend: 0 -> 1)
+      // so Stage D comic reading and page-turn framing remain untouched.
+      if (!this._reducedMotion) {
+        this._tmpCamPos.x += this._currentParallaxAzim * lerp(12.5, 10, edgeBlend);
+        this._tmpCamPos.y += this._currentParallaxElev * lerp(10.0,  8, edgeBlend);
+      }
+
+      const targetFov = lerp(this._sampleFov(t, this._deskFovs), this._sampleFov(t, this._portFovs), b);
+      if (Math.abs(targetFov - this._lastFov) > 1e-3) {
+        this._lastFov = targetFov;
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
+
+      this.camera.position.copy(this._tmpCamPos);
+      this.camera.lookAt(this._tmpCamTgt);
+      return;
+    }
+
+    // Stage D: responsive per-stage reading & Guided View framing
+    const fov = CONFIG.camera.fov;
+    if (Math.abs(fov - this._lastFov) > 1e-3) {
+      this._lastFov = fov;
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const marginY = CONFIG.camera.marginY;
+    const marginX = lerp(CONFIG.camera.marginXLand, CONFIG.camera.marginXPort, b);
+    const spanPages = lerp(st.landSpanPages, st.portSpanPages, b);
+    const focusX = lerp(st.landFocusX, st.portFocusX, b);
+    const distMul = lerp(st.landDistMul, st.portDistMul, b);
+
+    const halfFovTan = Math.tan(fov * 0.5 * DEG);
+    const distV = (H * marginY * 0.5) / halfFovTan;
+    const distH = (spanPages * W * marginX * 0.5) / (halfFovTan * aspect);
+    const dist = distMul * Math.max(distV, distH);
 
     const elev = st.camElevation + (this._reducedMotion ? 0 : this._settleOffset + this._currentParallaxElev);
     const azim = st.camAzimuth + (this._reducedMotion ? 0 : this._currentParallaxAzim);
@@ -1028,8 +2042,9 @@ export class ComicBookExperience {
     if (!overlay) return;
     if (!this._ctaShowing && this._ctaAmount < 0.01) return;
 
-    // Project CTA_SLOT_RECT corners from book-local space to screen CSS px
-    const { W } = CONFIG.book;
+    // Project CTA_SLOT_RECT corners from hinged backCoverGroup (-Z closing cover!) local space
+    // After Ry(-π), local x=W sits at screen LEFT (rect.x=0) and local x=0 sits at screen RIGHT (rect.x=1).
+    const { W, T_back } = CONFIG.book;
     const H = this._H;
     const rect = CTA_SLOT_RECT;
 
@@ -1040,22 +2055,22 @@ export class ComicBookExperience {
     const cw = canvasRect.width;
     const ch = canvasRect.height;
 
-    // Book-local coordinates of the CTA slot on +Z face of back cover
-    // The board is at x∈[0,W], y∈[-H/2,H/2], z=0 (the +Z face is at z=0.002 offset)
-    const localZ = 0.002;
+    const localZ = -T_back - 0.002;
     const corners = [
-      [rect.x0 * W, (0.5 - rect.y0) * H, localZ],
-      [rect.x1 * W, (0.5 - rect.y0) * H, localZ],
-      [rect.x0 * W, (0.5 - rect.y1) * H, localZ],
-      [rect.x1 * W, (0.5 - rect.y1) * H, localZ],
+      [(1 - rect.x0) * W, (0.5 - rect.y0) * H, localZ],
+      [(1 - rect.x1) * W, (0.5 - rect.y0) * H, localZ],
+      [(1 - rect.x0) * W, (0.5 - rect.y1) * H, localZ],
+      [(1 - rect.x1) * W, (0.5 - rect.y1) * H, localZ],
     ];
 
-    const v = new THREE.Vector3();
+    const v = this._ctaTmpVec;
     let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
+    const anchor = this.backCoverGroup || this.book;
+    anchor.updateWorldMatrix(true, false);
 
     for (const [lx, ly, lz] of corners) {
       v.set(lx, ly, lz);
-      this.book.localToWorld(v);
+      anchor.localToWorld(v);
       v.project(this.camera);
 
       const sx = (v.x * 0.5 + 0.5) * cw + canvasRect.left;
@@ -1091,8 +2106,11 @@ export class ComicBookExperience {
     }
     if (this._onWindowResize) {
       window.removeEventListener('resize', this._onWindowResize);
-      window.removeEventListener('scroll', this._onWindowResize);
       this._onWindowResize = null;
+    }
+    if (this._reducedMotionMQ && this._onReducedMotionChange) {
+      this._reducedMotionMQ.removeEventListener?.('change', this._onReducedMotionChange);
+      this._onReducedMotionChange = null;
     }
 
     // Clear --turn-energy CSS custom property
@@ -1155,6 +2173,10 @@ export class ComicBookExperience {
     if (import.meta.env.DEV && window.__comic === this) {
       delete window.__comic;
     }
+    if (this._perfEnabled && window.__comicPerf) {
+      delete window.__comicPerf;
+    }
+    this._pageMatMap.clear();
 
     // Environment
     if (this._env) {
@@ -1171,6 +2193,13 @@ export class ComicBookExperience {
     if (this._lastPageMat) {
       this._lastPageMat.dispose();
       this._lastPageMat = null;
+    }
+    if (this._portalPrep) {
+      this.backCoverGroup?.remove(this._portalPrep.group);
+      this._portalPrep.mat.dispose();
+      this._portalPrep.brkMat.dispose();
+      for (const g of this._portalPrep.geos) g.dispose();
+      this._portalPrep = null;
     }
 
     // Spine staples
@@ -1209,6 +2238,27 @@ export class ComicBookExperience {
     }
     if (this._spineGeom) this._spineGeom.dispose();
     if (this._spineMat) this._spineMat.dispose();
+    if (this._bookExtraDisposables) {
+      for (const d of this._bookExtraDisposables) {
+        if (d && typeof d.dispose === 'function') d.dispose();
+      }
+      this._bookExtraDisposables.length = 0;
+    }
+    if (this.bookGlowLight) {
+      this.scene?.remove(this.bookGlowLight);
+      this.bookGlowLight = null;
+    }
+    if (this._bookEmbers && this._bookEmbers.points) {
+      this.scene?.remove(this._bookEmbers.points);
+      this._bookEmbers = null;
+    }
+
+    // PMREM environment map
+    if (this._envRT) {
+      if (this.scene) this.scene.environment = null;
+      this._envRT.dispose();
+      this._envRT = null;
+    }
 
     // Renderer — no forceContextLoss (Vite HMR)
     if (this.renderer) {

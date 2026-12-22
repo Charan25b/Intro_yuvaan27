@@ -4,10 +4,22 @@
 
 export const SITE_CONFIG = {
   redirectUrl: 'https://yuvaan2k27.netlify.app',
-  scrollHeightVh: 500,
-  ctaTriggerProgress: 0.88,
+  scrollHeightVh: 660,
+  scrollHeightMobileVh: 880,
+  ctaOn: 0.89,
+  ctaOff: 0.85,
+  ctaTriggerProgress: 0.89,
 };
 
+/**
+ * Six-surface manifest (5 image/fallback surfaces + 6th closing cover via lastPage.js):
+ *   leaf0 FRONT     -> coverFront  (Front Cover)
+ *   leaf0 BACK      -> page1       (THE ORIGIN)
+ *   leaf1 FRONT     -> page2       (THE ARENA)
+ *   leaf1 BACK      -> page3       (TECH & ART)
+ *   backCover +Z    -> page4       (THE CALLOUT)
+ *   backCover -Z    -> lastPage.js (BREACH THE RIFT / ENTER THE CHAOS)
+ */
 export const PAGE_MANIFEST = {
   coverFront: {
     key: 'coverFront',
@@ -15,16 +27,10 @@ export const PAGE_MANIFEST = {
     title: "YUVAAN '27",
     subtitle: 'THE MULTIVERSE AWAKENS',
   },
-  coverInside: {
-    key: 'coverInside',
-    url: '/pages/coverInside.jpg',
-    title: 'ISSUE #01',
-    subtitle: 'IIIT GUWAHATI',
-  },
   page1: {
     key: 'page1',
     url: '/pages/page1.jpg',
-    title: 'ORIGIN STORY',
+    title: 'THE ORIGIN',
     subtitle: 'WHERE CODE MEETS CHAOS',
   },
   page2: {
@@ -42,25 +48,7 @@ export const PAGE_MANIFEST = {
   page4: {
     key: 'page4',
     url: '/pages/page4.jpg',
-    title: 'THE SUMMONS',
-    subtitle: 'ARE YOU READY?',
-  },
-  page5: {
-    key: 'page5',
-    url: '/pages/page5.jpg',
-    title: 'FINAL PORTAL',
-    subtitle: 'STEP INSIDE',
-  },
-  page6: {
-    key: 'page6',
-    url: '/pages/page6.jpg',
-    title: "YUVAAN '27",
-    subtitle: 'ENTER THE CHAOS',
-  },
-  backCover: {
-    key: 'backCover',
-    url: '/pages/backCover.jpg',
-    title: 'IIITG',
-    subtitle: 'FEB 2027',
+    title: 'THE CALLOUT',
+    subtitle: 'STEP TO THE RIFT',
   },
 };

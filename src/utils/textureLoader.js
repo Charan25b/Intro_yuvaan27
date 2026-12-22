@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { composeCoverFrontTexture } from '../book/coverComposer.js';
 
 /**
  * Comic page palette presets for procedural fallback textures
@@ -11,61 +12,33 @@ const PAGE_THEMES = {
     panelBg: '#FFFFFF',
     tag: 'SPECIAL EDITION #27',
   },
-  coverInside: {
-    bgTop: '#101728',
-    bgBottom: '#1E293B',
-    accent: '#38BDF8',
-    panelBg: '#F8FAFC',
-    tag: 'EDITORIAL // IIIT GUWAHATI',
-  },
   page1: {
     bgTop: '#6B21A8',
     bgBottom: '#C026D3',
     accent: '#FDE047',
     panelBg: '#FAF5FF',
-    tag: 'CHAPTER 01 // GENESIS',
+    tag: 'PAGE 01 // THE ORIGIN',
   },
   page2: {
     bgTop: '#EA580C',
     bgBottom: '#FACC15',
     accent: '#FFFFFF',
     panelBg: '#FFFBEB',
-    tag: 'CHAPTER 02 // SPECTACLE',
+    tag: 'PAGE 02 // THE ARENA',
   },
   page3: {
     bgTop: '#0284C7',
     bgBottom: '#06B6D4',
     accent: '#FACC15',
     panelBg: '#F0FDF4',
-    tag: 'CHAPTER 03 // INNOVATION',
+    tag: 'PAGE 03 // TECH & ART',
   },
   page4: {
     bgTop: '#15803D',
     bgBottom: '#84CC16',
     accent: '#FEF08A',
     panelBg: '#ECFDF5',
-    tag: 'CHAPTER 04 // THE CALL',
-  },
-  page5: {
-    bgTop: '#4C1D95',
-    bgBottom: '#9333EA',
-    accent: '#38BDF8',
-    panelBg: '#F5F3FF',
-    tag: 'CHAPTER 05 // THE NEXUS',
-  },
-  page6: {
-    bgTop: '#DC2626',
-    bgBottom: '#F97316',
-    accent: '#FEF08A',
-    panelBg: '#FEF2F2',
-    tag: 'CHAPTER 06 // CLIMAX',
-  },
-  backCover: {
-    bgTop: '#0F172A',
-    bgBottom: '#334155',
-    accent: '#F59E0B',
-    panelBg: '#F8FAFC',
-    tag: 'IIITG GUWAHATI // FINALE',
+    tag: 'PAGE 04 // THE CALLOUT',
   },
 };
 
@@ -161,11 +134,11 @@ export function generateComicCanvasFallback(entry) {
   drawPanel(48, 48, 928, 140, '#000000');
   // Header comic badge
   ctx.fillStyle = theme.accent;
-  ctx.font = 'bold 36px "Bangers", Impact, sans-serif';
+  ctx.font = '400 36px "Bangers", Impact, sans-serif';
   ctx.fillText('YUVAAN 2027 // COMIC EDITION', 72, 108);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 24px "Space Grotesk", sans-serif';
+  ctx.font = '700 24px "Space Grotesk", sans-serif';
   ctx.fillText(theme.tag, 72, 150);
 
   // Issue number box in top right
@@ -175,7 +148,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.lineWidth = 4;
   ctx.strokeRect(800, 60, 156, 80);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 30px "Bangers", Impact, sans-serif';
+  ctx.font = '400 30px "Bangers", Impact, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('VOL. 27', 878, 110);
   ctx.textAlign = 'left';
@@ -211,7 +184,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.strokeRect(capX, capY, capW, capH);
 
   ctx.fillStyle = '#000000';
-  ctx.font = 'bold 24px "Space Grotesk", sans-serif';
+  ctx.font = '700 24px "Space Grotesk", sans-serif';
   ctx.fillText('LOCATION: IIIT GUWAHATI MULTIVERSE', capX + 24, capY + 44);
 
   // Large Explosive Hero Title
@@ -220,7 +193,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.rotate(-0.04);
 
   // Title shadow
-  ctx.font = 'bold 100px "Bangers", Impact, sans-serif';
+  ctx.font = '400 100px "Bangers", Impact, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#000000';
@@ -238,7 +211,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.fillText(entry.title || 'YUVAAN', 0, 0);
 
   // Subtitle banner
-  ctx.font = 'bold 44px "Bangers", Impact, sans-serif';
+  ctx.font = '400 44px "Bangers", Impact, sans-serif';
   const subtitle = entry.subtitle || 'CHAOS UNLEASHED';
   ctx.fillStyle = '#000000';
   ctx.fillText(subtitle, 4, 94);
@@ -261,9 +234,9 @@ export function generateComicCanvasFallback(entry) {
   // Bottom left panel
   drawPanel(48, subPanelY, subPanelW, subPanelH, '#FFFBEB');
   ctx.fillStyle = '#000000';
-  ctx.font = 'bold 28px "Bangers", Impact, sans-serif';
+  ctx.font = '400 28px "Bangers", Impact, sans-serif';
   ctx.fillText('STATUS: CONFIRMED', 72, subPanelY + 50);
-  ctx.font = '18px "Space Grotesk", sans-serif';
+  ctx.font = '500 18px "Space Grotesk", sans-serif';
   ctx.fillText('SYSTEM CODE: 0xYUVAAN27', 72, subPanelY + 90);
   ctx.fillText('DIMENSIONAL SHIFT DETECTED', 72, subPanelY + 120);
 
@@ -271,7 +244,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.save();
   ctx.translate(270, subPanelY + 220);
   ctx.rotate(0.12);
-  ctx.font = 'bold 64px "Bangers", Impact, sans-serif';
+  ctx.font = '400 64px "Bangers", Impact, sans-serif';
   ctx.fillStyle = '#000000';
   ctx.fillText('POW!', 4, 4);
   ctx.strokeStyle = '#000000';
@@ -284,9 +257,9 @@ export function generateComicCanvasFallback(entry) {
   // Bottom right panel
   drawPanel(532, subPanelY, subPanelW, subPanelH, '#F0F9FF');
   ctx.fillStyle = '#000000';
-  ctx.font = 'bold 28px "Bangers", Impact, sans-serif';
+  ctx.font = '400 28px "Bangers", Impact, sans-serif';
   ctx.fillText('DIRECTIVE: SCROLL AHEAD', 556, subPanelY + 50);
-  ctx.font = '18px "Space Grotesk", sans-serif';
+  ctx.font = '500 18px "Space Grotesk", sans-serif';
   ctx.fillText('GATEWAY SYNCHRONIZED', 556, subPanelY + 90);
   ctx.fillText('PRESS ONWARD TO ENTER CHAOS', 556, subPanelY + 120);
 
@@ -294,7 +267,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.save();
   ctx.translate(754, subPanelY + 220);
   ctx.rotate(-0.1);
-  ctx.font = 'bold 64px "Bangers", Impact, sans-serif';
+  ctx.font = '400 64px "Bangers", Impact, sans-serif';
   ctx.fillStyle = '#000000';
   ctx.fillText('BOOM!', 4, 4);
   ctx.strokeStyle = '#000000';
@@ -312,7 +285,7 @@ export function generateComicCanvasFallback(entry) {
   ctx.lineWidth = 3;
   ctx.strokeRect(width / 2 - 240, height - 64, 480, 40);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 18px "Space Grotesk", sans-serif';
+  ctx.font = '700 18px "Space Grotesk", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(badgeText, width / 2, height - 44);
@@ -331,48 +304,108 @@ export function generateComicCanvasFallback(entry) {
 }
 
 /**
- * Loads comic page textures from manifest with procedural fallback
- * @param {Object} manifest PAGE_MANIFEST object
- * @returns {Promise<Record<string, THREE.Texture>>}
+ * Loads a single comic page texture with graceful procedural fallback.
+ * Note: procedural fallback uses crisp 400 Bangers / 500-700 Space Grotesk metrics.
+ * @param {THREE.TextureLoader} loader
+ * @param {string} key
+ * @param {Object|string} item
+ * @returns {Promise<{ key: string, texture: THREE.Texture, usedFallback: boolean }>}
  */
-export async function loadComicTextures(manifest) {
-  // Ensure custom comic fonts are ready before canvas generation
-  if (document.fonts && document.fonts.ready) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // Continue even if font loading times out
-    }
+async function loadOneTexture(loader, key, item) {
+  const entry = typeof item === 'string' ? { key, url: item } : { key, ...item };
+  try {
+    const texture = await new Promise((resolve, reject) => {
+      loader.load(
+        entry.url,
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          resolve(tex);
+        },
+        undefined,
+        (err) => reject(err),
+      );
+    });
+    return { key, texture, usedFallback: false };
+  } catch {
+    return { key, texture: generateComicCanvasFallback(entry), usedFallback: true };
   }
+}
 
+/**
+ * Loads comic page textures progressively:
+ * 1. Priority-loads `coverFront` first so the room + cover render immediately.
+ * 2. Streams the remaining pages in small batches yielding between fallback draws
+ *    so the opening camera remains responsive.
+ *
+ * @param {Object} manifest PAGE_MANIFEST object
+ * @param {Object} opts
+ * @param {(key: string, tex: THREE.Texture, usedFallback: boolean) => void} [opts.onTexture]
+ * @param {() => boolean} [opts.isCancelled]
+ * @returns {Promise<{ coverFront: THREE.Texture|null, done: Promise<Record<string, THREE.Texture>> }>}
+ */
+export async function loadComicTexturesProgressive(manifest, { onTexture, isCancelled } = {}) {
   const loader = new THREE.TextureLoader();
   const entries = Object.entries(manifest);
   const textures = {};
 
-  const loadPromises = entries.map(async ([key, item]) => {
-    const entry = typeof item === 'string' ? { key, url: item } : { key, ...item };
-
+  // Do NOT block indefinitely on external font fetch; race fonts against a short 450ms ceiling
+  if (document.fonts && document.fonts.ready) {
     try {
-      // Attempt loading image file from URL
-      const texture = await new Promise((resolve, reject) => {
-        loader.load(
-          entry.url,
-          (tex) => {
-            tex.colorSpace = THREE.SRGBColorSpace;
-            resolve(tex);
-          },
-          undefined,
-          (err) => reject(err)
-        );
-      });
-      textures[key] = texture;
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((r) => setTimeout(r, 450)),
+      ]);
     } catch {
-      // Graceful fallback to procedural comic page canvas
-      const fallbackTexture = generateComicCanvasFallback(entry);
-      textures[key] = fallbackTexture;
+      // Proceed immediately with fallback font metrics
     }
-  });
+  }
 
-  await Promise.all(loadPromises);
-  return textures;
+  const coverPair = entries.find(([k]) => k === 'coverFront') || entries[0];
+  let coverFront = null;
+  if (coverPair) {
+    const [key, item] = coverPair;
+    const entry = typeof item === 'string' ? { key, url: item } : { key, ...item };
+    const res = key === 'coverFront'
+      ? { key, ...(await composeCoverFrontTexture(entry)) }
+      : await loadOneTexture(loader, key, item);
+    textures[res.key] = res.texture;
+    coverFront = res.texture;
+    if (onTexture && !(isCancelled && isCancelled())) onTexture(res.key, res.texture, res.usedFallback);
+  }
+
+  const rest = entries.filter(([k]) => !coverPair || k !== coverPair[0]);
+
+  const done = (async () => {
+    // Load remaining pages sequentially in pairs, yielding a frame between batches
+    const batchSize = 2;
+    for (let i = 0; i < rest.length; i += batchSize) {
+      if (isCancelled && isCancelled()) break;
+      const batch = rest.slice(i, i + batchSize);
+      const results = await Promise.all(batch.map(([k, item]) => loadOneTexture(loader, k, item)));
+      for (const res of results) {
+        if (isCancelled && isCancelled()) {
+          res.texture.dispose?.();
+          continue;
+        }
+        textures[res.key] = res.texture;
+        if (onTexture) onTexture(res.key, res.texture, res.usedFallback);
+      }
+      if (i + batchSize < rest.length) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    return textures;
+  })();
+
+  return { coverFront, done };
+}
+
+/**
+ * Loads all comic page textures in parallel (legacy helper).
+ * @param {Object} manifest PAGE_MANIFEST object
+ * @returns {Promise<Record<string, THREE.Texture>>}
+ */
+export async function loadComicTextures(manifest) {
+  const { done } = await loadComicTexturesProgressive(manifest);
+  return done;
 }

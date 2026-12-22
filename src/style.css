@@ -62,6 +62,24 @@ html {
   width: 100%;
   background-color: var(--comic-dark);
   overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #3d3378 #0d0b1a;
+}
+
+/* Dark stylized scrollbar matching the night workspace */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0d0b1a;
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #322866 0%, #00b8d4 100%);
+  border-radius: 999px;
+  border: 2px solid #0d0b1a;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #4b3d96 0%, #00e5ff 100%);
 }
 
 body {
@@ -99,9 +117,9 @@ body {
   display: block;
 }
 
-/* Scroll Spacer Container */
+/* Scroll Spacer Container (driven by SITE_CONFIG via CSS vars) */
 #scroll-track {
-  height: 500vh;
+  height: var(--scroll-height-vh, 660vh);
   position: relative;
   z-index: 2;
   pointer-events: none;
@@ -274,7 +292,6 @@ body {
   bottom: calc(clamp(16px, 3vw, 36px) + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
-  transition: opacity 0.35s ease, transform 0.35s ease;
 }
 
 .scroll-hint {
@@ -288,6 +305,8 @@ body {
   padding: clamp(6px, 1vw, 8px) clamp(12px, 2vw, 18px);
   box-shadow: var(--shadow-sm);
   animation: comicBounce 1.8s infinite ease-in-out;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+  white-space: nowrap;
 }
 
 .hint-text {
@@ -315,6 +334,7 @@ body {
 }
 
 .scroll-hint-hidden {
+  animation: none;
   opacity: 0;
   transform: translateY(12px);
   pointer-events: none;
@@ -406,16 +426,21 @@ body {
    Responsive adjustments
    ========================================================================== */
 
-/* Portrait mobile: longer scroll track for deliberate Guided View single-page pacing */
+/* Portrait mobile: longer scroll track for establishing + Guided View pacing */
 @media (max-width: 768px) and (orientation: portrait) {
   #scroll-track {
-    height: 760vh !important;
+    height: var(--scroll-height-mobile-vh, 880vh) !important;
   }
 }
 
 @media (max-width: 600px) {
   .issue-tag .tag-sub {
     display: none;
+  }
+
+  /* Prevent scroll hint from crowding the bottom-left chapter badge on narrow phones */
+  .hud-bottom-center {
+    bottom: calc(80px + var(--safe-bottom));
   }
 }
 

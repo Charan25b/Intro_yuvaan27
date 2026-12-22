@@ -1,6 +1,8 @@
 /**
  * src/book/lastPage.js
- * Procedural in-world CTA page texture for the inside of the back cover.
+ * M3 Stage 5 — Editorial Crimson/Black/Ivory Final Portal Page
+ * Visually echoes the fractured octagonal portal breach on coverFront-art.jpg,
+ * preparing the book's geometry for the M4 portal-to-website transition.
  */
 import * as THREE from 'three';
 
@@ -11,14 +13,42 @@ import * as THREE from 'three';
  */
 export const CTA_SLOT_RECT = { x0: 0.10, y0: 0.71, x1: 0.90, y1: 0.86 };
 
+const PAL = {
+  ink: '#09070D',
+  crimson: '#E0112B',
+  crimsonDeep: '#9E081C',
+  ivory: '#F6EFE0',
+  cyanEcho: '#00E5FF',
+};
+
+function drawPolygon(ctx, pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+
+function drawOctagon(ctx, cx, cy, r, rot = 0) {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = rot + (i / 8) * Math.PI * 2;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
 /**
- * Creates the procedural last-page CTA texture.
+ * Creates the procedural last-page portal preparation texture.
  * @param {{ isMobile: boolean, renderer: THREE.WebGLRenderer }} opts
  * @returns {{ texture: THREE.CanvasTexture, dispose: () => void }}
  */
-export function createLastPageTexture({ isMobile, renderer }) {
-  const W = isMobile ? 1024 : 1280;
-  const H = isMobile ? 1536 : 1920;
+export function createLastPageTexture({ renderer }) {
+  // Exact 1024x1448 (0.7072 ISO ratio) matching physical page geometry — eliminates prior 6.08% stretch
+  const W = 1024;
+  const H = 1448;
   let disposed = false;
 
   const canvas = document.createElement('canvas');
@@ -28,143 +58,175 @@ export function createLastPageTexture({ isMobile, renderer }) {
   function draw() {
     const ctx = canvas.getContext('2d');
 
-    // ── Background ──
-    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0, '#1E0A3C');
-    bgGrad.addColorStop(0.5, '#2D1B69');
-    bgGrad.addColorStop(1, '#1E0A3C');
-    ctx.fillStyle = bgGrad;
+    // ── Ink-black collector page base ──
+    ctx.fillStyle = PAL.ink;
     ctx.fillRect(0, 0, W, H);
 
-    // ── Ben-Day halftone backdrop ──
-    ctx.fillStyle = 'rgba(255,255,255,0.04)';
-    const dotSpacing = 18;
-    for (let y = 10; y < H - 10; y += dotSpacing) {
-      for (let x = 10; x < W - 10; x += dotSpacing) {
-        const dist = Math.hypot(x - W / 2, y - H * 0.38) / (W * 0.8);
-        const r = Math.max(1, 4 * (1 - dist));
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
+    // Subtle deep crimson diagonal background slash tying visually to coverFront
+    ctx.fillStyle = '#1d070e';
+    drawPolygon(ctx, [[0, H * 0.14], [W, H * 0.04], [W, H * 0.62], [0, H * 0.72]]);
+    ctx.fill();
+
+    // Fine Ben-Day halftone backdrop around the rift perimeter
+    const portalCX = W * 0.5;
+    const portalCY = H * 0.27;
+    const dotStep = Math.round(W * 0.019);
+    for (let y = dotStep; y < H - dotStep; y += dotStep) {
+      for (let x = dotStep; x < W - dotStep; x += dotStep) {
+        const d = Math.hypot(x - portalCX, y - portalCY) / (W * 0.78);
+        if (d > 0.24 && d < 1.15) {
+          const r = Math.max(1.0, (W * 0.0046) * (1.15 - d));
+          ctx.fillStyle = (d < 0.62) ? 'rgba(224, 17, 43, 0.26)' : 'rgba(246, 239, 224, 0.06)';
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
-    // ── Sunburst rays behind headline ──
+    // ── Upper Fractured Octagonal Portal Breach (echoes coverFront-art.jpg!) ──
     ctx.save();
-    ctx.translate(W / 2, H * 0.32);
-    const rayCount = 24;
-    ctx.fillStyle = 'rgba(255,212,0,0.07)';
-    for (let i = 0; i < rayCount; i++) {
+    ctx.beginPath();
+    ctx.rect(W * 0.06, H * 0.095, W * 0.88, H * 0.34);
+    ctx.clip();
+
+    // Dynamic starburst speed lines radiating from portal core
+    ctx.save();
+    ctx.translate(portalCX, portalCY);
+    for (let i = 0; i < 20; i++) {
+      const a0 = (i / 20) * Math.PI * 2;
+      const a1 = a0 + (i % 2 === 0 ? 0.14 : 0.06);
+      ctx.fillStyle = (i % 4 === 0) ? 'rgba(246, 239, 224, 0.16)' : (i % 2 === 0) ? 'rgba(224, 17, 43, 0.42)' : 'rgba(0, 229, 255, 0.10)';
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      const a1 = (i * 2 * Math.PI) / rayCount;
-      const a2 = ((i + 0.5) * 2 * Math.PI) / rayCount;
-      ctx.arc(0, 0, W * 1.2, a1, a2);
+      ctx.lineTo(Math.cos(a0) * W * 0.75, Math.sin(a0) * W * 0.75);
+      ctx.lineTo(Math.cos(a1) * W * 0.75, Math.sin(a1) * W * 0.75);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
 
-    // ── Thick outer comic border ──
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, W - 14, H - 14);
+    // Concentric fractured octagonal rings
+    drawOctagon(ctx, portalCX, portalCY, W * 0.32, 0.20);
+    ctx.fillStyle = PAL.crimson;
+    ctx.fill();
+    ctx.lineWidth = Math.round(W * 0.009);
+    ctx.strokeStyle = PAL.ink;
+    ctx.stroke();
 
-    // inner accent border
-    ctx.strokeStyle = 'rgba(255,212,0,0.3)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(20, 20, W - 40, H - 40);
+    drawOctagon(ctx, portalCX, portalCY, W * 0.235, 0.38);
+    ctx.fillStyle = PAL.ink;
+    ctx.fill();
+    ctx.lineWidth = Math.round(W * 0.006);
+    ctx.strokeStyle = PAL.ivory;
+    ctx.stroke();
 
-    // ── Top caption box: "IIIT GUWAHATI PRESENTS" ──
+    drawOctagon(ctx, portalCX, portalCY, W * 0.165, 0.18);
+    ctx.fillStyle = PAL.crimsonDeep;
+    ctx.fill();
+    ctx.lineWidth = Math.round(W * 0.005);
+    ctx.strokeStyle = PAL.cyanEcho;
+    ctx.stroke();
+
+    drawOctagon(ctx, portalCX, portalCY, W * 0.105, 0.44);
+    ctx.fillStyle = PAL.ivory;
+    ctx.fill();
+
+    // Subtle graphic panel border framing the portal aperture
+    ctx.restore();
+    ctx.strokeStyle = PAL.crimson;
+    ctx.lineWidth = Math.round(W * 0.006);
+    ctx.strokeRect(W * 0.06, H * 0.095, W * 0.88, H * 0.34);
+
+    // ── Top angled institutional eyebrow tab: "IIIT GUWAHATI" ──
     const capX = W * 0.08;
-    const capY = H * 0.05;
-    const capW = W * 0.84;
-    const capH = H * 0.045;
+    const capY = H * 0.042;
+    const capW = W * 0.50;
+    const capH = H * 0.042;
+    ctx.save();
+    ctx.translate(capX + capW / 2, capY + capH / 2);
+    ctx.rotate(-0.025);
+    ctx.fillStyle = PAL.crimson;
+    ctx.fillRect(-capW / 2 + 5, -capH / 2 + 5, capW, capH);
+    ctx.fillStyle = PAL.ivory;
+    ctx.fillRect(-capW / 2, -capH / 2, capW, capH);
+    ctx.strokeStyle = PAL.ink;
+    ctx.lineWidth = Math.round(W * 0.004);
+    ctx.strokeRect(-capW / 2, -capH / 2, capW, capH);
 
-    // shadow
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(capX + 4, capY + 4, capW, capH);
-    // box
-    ctx.fillStyle = '#FFD400';
-    ctx.fillRect(capX, capY, capW, capH);
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(capX, capY, capW, capH);
-
-    const capFontSize = Math.round(capH * 0.52);
-    ctx.font = `900 ${capFontSize}px "Space Grotesk", sans-serif`;
+    ctx.font = `700 ${Math.round(capH * 0.52)}px "Space Grotesk", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#000000';
-    ctx.fillText('IIIT GUWAHATI PRESENTS', W / 2, capY + capH / 2);
+    ctx.fillStyle = PAL.ink;
+    ctx.fillText('IIIT GUWAHATI', 0, 1);
+    ctx.restore();
 
-    // ── Bold red headline: "THE PORTAL IS OPEN!" ──
-    const headFontSize = Math.max(Math.round(W * 0.11), 84);
+    // ── Bold Editorial Headline: "BREACH THE RIFT" ──
+    const headFontSize = Math.max(Math.round(W * 0.115), 88);
     ctx.save();
-    ctx.translate(W / 2, H * 0.255);
-    ctx.rotate(-0.03);
+    ctx.translate(W / 2, H * 0.27);
+    ctx.rotate(-0.04);
+
+    // Angled pitch-black backing plate behind headline for guaranteed contrast over the rift
+    ctx.fillStyle = PAL.crimson;
+    drawPolygon(ctx, [[-W * 0.40, -headFontSize * 1.06], [W * 0.41, -headFontSize * 1.12], [W * 0.39, headFontSize * 1.06], [-W * 0.42, headFontSize * 1.12]]);
+    ctx.fill();
+    ctx.fillStyle = PAL.ink;
+    drawPolygon(ctx, [[-W * 0.41, -headFontSize * 1.12], [W * 0.40, -headFontSize * 1.18], [W * 0.38, headFontSize * 1.00], [-W * 0.43, headFontSize * 1.06]]);
+    ctx.fill();
+    ctx.strokeStyle = PAL.ivory;
+    ctx.lineWidth = Math.round(W * 0.004);
+    ctx.stroke();
 
     ctx.font = `400 ${headFontSize}px "Bangers", Impact, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    const shadowOffset = Math.round(headFontSize * 0.065);
+    const off = Math.round(headFontSize * 0.06);
+    ctx.fillStyle = PAL.crimsonDeep;
+    ctx.fillText('BREACH', off, -headFontSize * 0.50 + off);
+    ctx.fillText('THE RIFT', off, headFontSize * 0.50 + off);
 
-    // Deep hard drop shadow
-    ctx.fillStyle = '#000000';
-    ctx.fillText('THE PORTAL', shadowOffset, -headFontSize * 0.53 + shadowOffset);
-    ctx.fillText('IS OPEN!', shadowOffset, headFontSize * 0.53 + shadowOffset);
+    ctx.strokeStyle = PAL.ink;
+    ctx.lineWidth = headFontSize * 0.14;
+    ctx.lineJoin = 'round';
+    ctx.strokeText('BREACH', 0, -headFontSize * 0.50);
+    ctx.strokeText('THE RIFT', 0, headFontSize * 0.50);
 
-    // High-contrast bright yellow outer comic stroke
-    ctx.strokeStyle = '#FFE600';
-    ctx.lineWidth = headFontSize * 0.18;
-    ctx.lineJoin = 'miter';
-    ctx.miterLimit = 2;
-    ctx.strokeText('THE PORTAL', 0, -headFontSize * 0.53);
-    ctx.strokeText('IS OPEN!', 0, headFontSize * 0.53);
-
-    // Crisp black comic outline
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = headFontSize * 0.10;
-    ctx.lineJoin = 'miter';
-    ctx.miterLimit = 2;
-    ctx.strokeText('THE PORTAL', 0, -headFontSize * 0.53);
-    ctx.strokeText('IS OPEN!', 0, headFontSize * 0.53);
-
-    // Punchy vibrant comic red fill
-    ctx.fillStyle = '#FF1E38';
-    ctx.fillText('THE PORTAL', 0, -headFontSize * 0.53);
-    ctx.fillText('IS OPEN!', 0, headFontSize * 0.53);
-
+    ctx.fillStyle = PAL.ivory;
+    ctx.fillText('BREACH', 0, -headFontSize * 0.50);
+    ctx.fillStyle = PAL.crimson;
+    ctx.fillText('THE RIFT', 0, headFontSize * 0.50);
     ctx.restore();
 
     // ── Narrative body panel ──
     const panelX = W * 0.08;
-    const panelY = H * 0.44;
+    const panelY = H * 0.47;
     const panelW = W * 0.84;
-    const panelH = H * 0.20;
+    const panelH = H * 0.18;
 
-    // panel shadow
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(panelX + 5, panelY + 5, panelW, panelH);
-    // panel bg
-    ctx.fillStyle = '#F8F5FF';
+    ctx.fillStyle = PAL.crimson;
+    ctx.fillRect(panelX + 7, panelY + 7, panelW, panelH);
+    ctx.fillStyle = PAL.ivory;
     ctx.fillRect(panelX, panelY, panelW, panelH);
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = PAL.ink;
+    ctx.lineWidth = Math.round(W * 0.006);
     ctx.strokeRect(panelX, panelY, panelW, panelH);
 
-    // body text with generous horizontal padding
-    const paddingX = Math.round(panelW * 0.11);
+    // Subtle crimson corner accent stripe inside narrative card
+    ctx.fillStyle = PAL.crimson;
+    drawPolygon(ctx, [[panelX, panelY], [panelX + panelW * 0.12, panelY], [panelX, panelY + panelH * 0.24]]);
+    ctx.fill();
+
+    const paddingX = Math.round(panelW * 0.10);
     const maxLineW = panelW - paddingX * 2;
-    const bodyFontSize = Math.max(Math.round(W * 0.031), 26);
-    ctx.font = `500 ${bodyFontSize}px "Space Grotesk", sans-serif`;
+    const bodyFontSize = Math.max(Math.round(W * 0.032), 26);
+    ctx.font = `700 ${bodyFontSize}px "Space Grotesk", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#1a1a1a';
+    ctx.fillStyle = PAL.ink;
 
     const bodyText = 'The multiverse has aligned. Step past the panels into three days of pure cultural and technical chaos.';
-    // word-wrap inside comfortable bounds
     const words = bodyText.split(' ');
     const lines = [];
     let curLine = '';
@@ -179,54 +241,65 @@ export function createLastPageTexture({ isMobile, renderer }) {
     }
     if (curLine) lines.push(curLine);
 
-    const lineHeight = bodyFontSize * 1.55;
+    const lineHeight = bodyFontSize * 1.48;
     const textStartY = panelY + (panelH - lines.length * lineHeight) / 2;
     for (let l = 0; l < lines.length; l++) {
       ctx.fillText(lines[l], W / 2, textStartY + l * lineHeight);
     }
 
-    // ── CTA button slot panel ──
+    // ── CTA button slot panel (exact CTA_SLOT_RECT!) ──
     const slotX = CTA_SLOT_RECT.x0 * W;
     const slotY = CTA_SLOT_RECT.y0 * H;
     const slotW = (CTA_SLOT_RECT.x1 - CTA_SLOT_RECT.x0) * W;
     const slotH = (CTA_SLOT_RECT.y1 - CTA_SLOT_RECT.y0) * H;
 
-    // subtle glow backing
     const glowGrad = ctx.createRadialGradient(
-      slotX + slotW / 2, slotY + slotH / 2, slotH * 0.3,
-      slotX + slotW / 2, slotY + slotH / 2, slotW * 0.7,
+      slotX + slotW / 2, slotY + slotH / 2, slotH * 0.2,
+      slotX + slotW / 2, slotY + slotH / 2, slotW * 0.65,
     );
-    glowGrad.addColorStop(0, 'rgba(255,212,0,0.18)');
-    glowGrad.addColorStop(1, 'rgba(255,212,0,0)');
+    glowGrad.addColorStop(0, 'rgba(224, 17, 43, 0.34)');
+    glowGrad.addColorStop(1, 'rgba(224, 17, 43, 0)');
     ctx.fillStyle = glowGrad;
-    ctx.fillRect(slotX - 20, slotY - 20, slotW + 40, slotH + 40);
+    ctx.fillRect(slotX - 24, slotY - 24, slotW + 48, slotH + 48);
 
-    // dashed comic action border
-    ctx.setLineDash([12, 6]);
-    ctx.strokeStyle = '#FFD400';
-    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 7]);
+    ctx.strokeStyle = PAL.crimson;
+    ctx.lineWidth = Math.round(W * 0.004);
     ctx.strokeRect(slotX, slotY, slotW, slotH);
     ctx.setLineDash([]);
 
-    // inner accent
-    ctx.strokeStyle = 'rgba(255,0,127,0.25)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(slotX + 4, slotY + 4, slotW - 8, slotH - 8);
+    ctx.strokeStyle = 'rgba(246, 239, 224, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(slotX + 6, slotY + 6, slotW - 12, slotH - 12);
 
     // ── Bottom-right caption: "TO BE CONTINUED..." ──
-    const contFontSize = Math.round(W * 0.028);
+    const contFontSize = Math.round(W * 0.030);
     const contX = W * 0.92;
-    const contY = H * 0.94;
+    const contY = H * 0.93;
     ctx.font = `400 ${contFontSize}px "Bangers", Impact, sans-serif`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#000000';
-    ctx.fillText('TO BE CONTINUED...', contX + 2, contY + 2);
-    ctx.fillStyle = '#FFD400';
+    ctx.fillStyle = PAL.crimson;
+    ctx.fillText('TO BE CONTINUED...', contX + 3, contY + 3);
+    ctx.fillStyle = PAL.ivory;
     ctx.fillText('TO BE CONTINUED...', contX, contY);
+
+    // ── Outer collector ink border + ivory crop marks ──
+    ctx.strokeStyle = PAL.ink;
+    ctx.lineWidth = Math.round(W * 0.012);
+    ctx.strokeRect(6, 6, W - 12, H - 12);
+
+    ctx.strokeStyle = 'rgba(246, 239, 224, 0.45)';
+    ctx.lineWidth = 2.5;
+    const cm = 24, cl = 28;
+    ctx.beginPath();
+    ctx.moveTo(cm, cm + cl); ctx.lineTo(cm, cm); ctx.lineTo(cm + cl, cm);
+    ctx.moveTo(W - cm - cl, cm); ctx.lineTo(W - cm, cm); ctx.lineTo(W - cm, cm + cl);
+    ctx.moveTo(cm, H - cm - cl); ctx.lineTo(cm, H - cm); ctx.lineTo(cm + cl, H - cm);
+    ctx.moveTo(W - cm - cl, H - cm); ctx.lineTo(W - cm, H - cm); ctx.lineTo(W - cm, H - cm - cl);
+    ctx.stroke();
   }
 
-  // Draw immediately (fallback fonts)
   draw();
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -234,11 +307,10 @@ export function createLastPageTexture({ isMobile, renderer }) {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   texture.anisotropy = maxAniso;
 
-  // Async font guard — redraw with loaded fonts
   if (document.fonts) {
     Promise.all([
       document.fonts.load('400 72px "Bangers"').catch(() => {}),
-      document.fonts.load('500 32px "Space Grotesk"').catch(() => {}),
+      document.fonts.load('700 32px "Space Grotesk"').catch(() => {}),
     ]).then(() => {
       if (disposed) return;
       draw();
