@@ -6,9 +6,9 @@ export const SITE_CONFIG = {
   redirectUrl: 'https://yuvaan2k27.netlify.app',
   scrollHeightVh: 660,
   scrollHeightMobileVh: 880,
-  ctaOn: 0.89,
-  ctaOff: 0.85,
-  ctaTriggerProgress: 0.89,
+  ctaOn: 0.855,
+  ctaOff: 0.83,
+  ctaTriggerProgress: 0.855,
 };
 
 /**

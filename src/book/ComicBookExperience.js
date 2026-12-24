@@ -29,10 +29,10 @@ const CONFIG = {
     lift: 0.04,
   },
   stages: [
-    { key: 'intro',   label: "YUVAAN '27",      from: 0.00, to: 0.36, labelAt: 0.00 },
+    { key: 'intro',   label: 'PROLOGUE',        from: 0.00, to: 0.36, labelAt: 0.00 },
     { key: 'spread1', label: 'THE ORIGIN',      from: 0.36, to: 0.54, labelAt: 0.38 },
     { key: 'spread2', label: 'TECH & ART',      from: 0.54, to: 0.72, labelAt: 0.56 },
-    { key: 'closing', label: 'BREACH THE RIFT', from: 0.72, to: 0.90, labelAt: 0.78 },
+    { key: 'closing', label: 'BREACH THE RIFT', from: 0.72, to: 0.90, labelAt: 0.80 },
   ],
   scroll: {
     scrub: 0.26,
@@ -1333,11 +1333,9 @@ export class ComicBookExperience {
 
     // ── STAGES A–C: INTRO, APPROACH & PHYSICAL BOOK AWAKENING (0.00 -> 0.36) ──
     const intro = stages[0];
-    // Camera spline progresses continuously across A (0.00-0.10), B (0.10-0.24), C (0.24-0.36)
-    tl.to(st, { introT: 0.28, duration: 0.10, ease: 'power1.inOut' }, 0.00);
-    tl.to(st, { introT: 0.67, duration: 0.14, ease: 'power2.inOut' }, 0.10);
-    tl.to(st, { introT: 0.86, duration: 0.07, ease: 'power2.inOut' }, 0.24);
-    tl.to(st, { introT: 1.00, duration: 0.05, ease: 'power2.out' },   0.31);
+    // Continuous camera glide across A–C (0.00–0.30), C1-matched settle into reading handoff (0.30–0.36)
+    tl.to(st, { introT: 0.909, duration: 0.30, ease: 'none' }, 0.00);
+    tl.to(st, { introT: 1.0,   duration: 0.06, ease: 'power1.out' }, 0.30);
 
     // Book remains flat & quiet from 0.00 -> 0.14, then trembles & awakens crimson glow (0.14 -> 0.24)
     tl.to(st, { crimsonAmt: 0.48, duration: 0.09, ease: 'power2.inOut' }, 0.14);
@@ -1505,7 +1503,8 @@ export class ComicBookExperience {
       + T_back * Math.abs(Math.sin(rx))
       + (W / 2) * Math.abs(Math.sin(rz));
     this.rig.position.x = tremX;
-    this.rig.position.y = Math.max(minY, st.rigLift + minY) + idleBob;
+    this._rigBaseY = Math.max(minY, st.rigLift + minY);
+    this.rig.position.y = this._rigBaseY + idleBob;
     this.rig.position.z = tremZ;
 
     // One-shot ink burst as the book lifts off the desk
@@ -1739,14 +1738,6 @@ export class ComicBookExperience {
       this._turnEnergy = 0;
     }
 
-    // Write --turn-energy (0-1) to documentElement only when changed by > 0.01
-    if (!this._reducedMotion) {
-      if (Math.abs(this._turnEnergy - this._lastTurnEnergyCss) > 0.01 || (this._turnEnergy === 0 && this._lastTurnEnergyCss !== 0)) {
-        this._lastTurnEnergyCss = this._turnEnergy;
-        document.documentElement.style.setProperty('--turn-energy', this._turnEnergy.toFixed(3));
-      }
-    }
-
     // Key light pulse (+18% for ~160ms)
     if (this._keyLightPulseTimer > 0) {
       this._keyLightPulseTimer -= dt;
@@ -1901,7 +1892,7 @@ export class ComicBookExperience {
     for (let i = 0; i < keys.length - 1; i++) {
       if (t >= keys[i] && t <= keys[i + 1]) {
         const local = (t - keys[i]) / (keys[i + 1] - keys[i]);
-        return lerp(fovs[i], fovs[i + 1], smoothstep(local));
+        return lerp(fovs[i], fovs[i + 1], local);
       }
     }
     return fovs[fovs.length - 1];
@@ -2007,12 +1998,28 @@ export class ComicBookExperience {
     const halfFovTan = Math.tan(fov * 0.5 * DEG);
     const distV = (H * marginY * 0.5) / halfFovTan;
     const distH = (spanPages * W * marginX * 0.5) / (halfFovTan * aspect);
-    const dist = distMul * Math.max(distV, distH);
+    const turn = Math.max(
+      0,
+      Math.sin(Math.PI * st.leaf0),
+      Math.sin(Math.PI * st.leaf1),
+      Math.sin(Math.PI * st.closeAmt)
+    );
+    const dist = distMul * Math.max(distV, distH)
+      * (1 + 0.13 * turn * (1 - b));
 
-    const elev = st.camElevation + (this._reducedMotion ? 0 : this._settleOffset + this._currentParallaxElev);
-    const azim = st.camAzimuth + (this._reducedMotion ? 0 : this._currentParallaxAzim);
+    const aim = 1 - this._ctaAmount;
+    const elev = st.camElevation + (
+      this._reducedMotion
+        ? 0
+        : this._settleOffset + this._currentParallaxElev * aim
+    );
+    const azim = st.camAzimuth + (
+      this._reducedMotion
+        ? 0
+        : this._currentParallaxAzim * aim
+    );
     const targetX = focusX * W;
-    const targetY = this.rig.position.y + st.camTargetY;
+    const targetY = this._rigBaseY + st.camTargetY;
 
     this.camera.position.set(
       targetX + dist * Math.sin(azim) * Math.cos(elev),

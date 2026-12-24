@@ -134,7 +134,7 @@ export function generateComicCanvasFallback(entry) {
   drawPanel(48, 48, 928, 140, '#000000');
   // Header comic badge
   ctx.fillStyle = theme.accent;
-  ctx.font = '400 36px "Bangers", Impact, sans-serif';
+  ctx.font = '900 34px "Space Grotesk", sans-serif';
   ctx.fillText('YUVAAN 2027 // COMIC EDITION', 72, 108);
 
   ctx.fillStyle = '#FFFFFF';
@@ -276,20 +276,6 @@ export function generateComicCanvasFallback(entry) {
   ctx.fillStyle = '#F59E0B';
   ctx.fillText('BOOM!', 0, 0);
   ctx.restore();
-
-  // 6. Page key badge at bottom footer
-  const badgeText = `// SURFACE: ${entry.key.toUpperCase()} • ISSUE #27 //`;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(width / 2 - 240, height - 64, 480, 40);
-  ctx.strokeStyle = theme.accent;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(width / 2 - 240, height - 64, 480, 40);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 18px "Space Grotesk", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(badgeText, width / 2, height - 44);
-  ctx.textAlign = 'left';
 
   // 7. Thick 16px Solid Black Outer Panel Border
   ctx.strokeStyle = '#000000';

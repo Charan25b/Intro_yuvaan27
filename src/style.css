@@ -403,18 +403,23 @@ body {
   50% { box-shadow: 5px 5px 0 var(--comic-black), 0 0 18px rgba(255, 212, 0, 0.35); }
 }
 
-#enter-chaos-btn:hover {
-  background: linear-gradient(135deg, var(--comic-red) 0%, var(--comic-yellow) 100%);
+#cta-overlay.active #enter-chaos-btn:hover {
+  background: var(--comic-red);
   color: var(--comic-white);
-  transform: translate(-50%, -50%) scale(1.06) rotate(0deg);
+  transform: translate(-50%, -50%) scale(1.06);
   box-shadow: 7px 7px 0 var(--comic-black);
   animation: none;
 }
 
-#enter-chaos-btn:active {
-  transform: translate(-50%, -50%) scale(0.96) rotate(0deg);
+#cta-overlay.active #enter-chaos-btn:active {
+  transform: translate(-50%, -50%) scale(0.96);
   box-shadow: 2px 2px 0 var(--comic-black);
   animation: none;
+}
+
+.comic-hud:has(#cta-overlay.active) .skip-btn {
+  opacity: 0;
+  visibility: hidden;
 }
 
 #enter-chaos-btn:focus-visible {
@@ -434,6 +439,7 @@ body {
 }
 
 @media (max-width: 600px) {
+  .issue-tag .tag-divider,
   .issue-tag .tag-sub {
     display: none;
   }
