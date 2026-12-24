@@ -25,10 +25,11 @@ function smoothstep(a, b, x) {
    ═══════════════════════════════════════════════════════════════════════════ */
 function makeToonRamp() {
   // 4-step stylized cel ramp: deep shadow -> mid shadow -> mid lit -> crisp highlight
+  // M5.3A Group 1 experiment: lifted shadows from [68, 126, 196, 255]
   const data = new Uint8Array([
-    68,  68,  68, 255,
-    126, 126, 126, 255,
-    196, 196, 196, 255,
+    88,  88,  88, 255,
+    140, 140, 140, 255,
+    202, 202, 202, 255,
     255, 255, 255, 255,
   ]);
   const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
@@ -125,7 +126,7 @@ function makeDeskTexture() {
   const W = 512, H = 512;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#261f4e';
+  ctx.fillStyle = '#322962';
   ctx.fillRect(0, 0, W, H);
 
   // Subtle horizontal illustrated grain planks / brush strokes
@@ -700,9 +701,9 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   roomGroup.name = 'corner-room-stylized';
   scene.add(roomGroup);
 
-  const wallBackTex = trackTex(makeWallTexture('#2b245e', '#4c3f99', 0.14));
+  const wallBackTex = trackTex(makeWallTexture('#352e70', '#594ca8', 0.14));
   wallBackTex.repeat.set(3, 2);
-  const wallSideTex = trackTex(makeWallTexture('#221c4e', '#403482', 0.17));
+  const wallSideTex = trackTex(makeWallTexture('#2a235e', '#4a3e94', 0.17));
   wallSideTex.repeat.set(4, 2);
   const deskWoodTex = trackTex(makeDeskTexture());
 
@@ -711,13 +712,13 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   const matSideWallL   = mToon('#d8d4f0', { map: wallSideTex });
   const matSideWallR   = mToon('#e8e4ff', { map: wallSideTex });
   const matCeiling     = mToon('#171336');
-  const matFloor       = mToon('#151130');
+  const matFloor       = mToon('#1a153a');
   const matTrimDark    = mToon('#130f2e');
   const matSoffit      = mToon('#362c75');
   const matDeskTop     = mToon('#ffffff', { map: deskWoodTex });
-  const matDeskEdge    = mToon('#403485');
-  const matDeskLeg     = mToon('#1b163d');
-  const matCabinet     = mToon('#251e52');
+  const matDeskEdge    = mToon('#4d3f9c');
+  const matDeskLeg     = mToon('#221c4b');
+  const matCabinet     = mToon('#2f2763');
   const matMatRim      = mToon('#0c091c');
   const matPadDark     = mToon('#161430');
   const matTape        = mToon('#5e6db5');
@@ -737,7 +738,7 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   const matPropCream   = mToon('#e4dced');
   const matPropLeaf    = mToon('#26a396');
   const matCord        = mToon('#14152e');
-  const matChairFabric = mToon('#322a66');
+  const matChairFabric = mToon('#3e357c');
   const matChairMetal  = mStd('#353c66', { roughness: 0.36, metalness: 0.55, envMapIntensity: 0.6 });
   const matCyanGlow    = mBasic('#00e5ff');
   const matAmberGlow   = mBasic('#ffc86b');
@@ -821,6 +822,13 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   for (let d = 0; d < 3; d++) {
     addMesh(roomGroup, drapeGeo, drapeMat, [winX0 - 0.92 + d * 0.30, winCY + 0.08, wallZ + 0.22 + (d % 2) * 0.10], [0, 0, -0.02 + d * 0.01]);
   }
+
+  // M5.3B Group 2: non-shadow cool moonlight fill inside the window plane
+  const windowFillLight = new THREE.PointLight(0x6fc4ff, 30, 16, 2);
+  windowFillLight.position.set(-6.05, 4.45, -5.65);
+  windowFillLight.castShadow = false;
+  scene.add(windowFillLight);
+  disposables.push(windowFillLight);
 
   const skyCanvas = document.createElement('canvas'); skyCanvas.width = 256; skyCanvas.height = 256;
   const skyCtx = skyCanvas.getContext('2d');
@@ -943,9 +951,10 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addMesh(shadePivot, trackGeo(new THREE.SphereGeometry(0.26, 14, 12)), matAmberGlow, [0, -0.05, 0]);
   lampGroup.add(shadePivot);
 
+  // Room accuracy fix: route lamp cord cleanly past left desk edge & trim (x=-9.92) before dropping down
   const lampCordCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.78, 0.09, -0.25), new THREE.Vector3(-1.45, 0.06, -0.95),
-    new THREE.Vector3(-1.90, 0.05, -2.05), new THREE.Vector3(-1.85, -0.55, -2.55),
+    new THREE.Vector3(-2.37, 0.03, -2.28), new THREE.Vector3(-2.42, -0.60, -2.31),
   ]);
   addMesh(lampGroup, trackGeo(new THREE.TubeGeometry(lampCordCurve, 14, 0.042, 6, false)), matCord);
 
@@ -957,6 +966,13 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   const poolTex = trackTex(new THREE.CanvasTexture(poolCanvas)); poolTex.colorSpace = THREE.SRGBColorSpace;
   addMesh(lampGroup, trackGeo(new THREE.PlaneGeometry(4.4, 4.4)), mBasic('#ffffff', { map: poolTex, transparent: true, depthWrite: false }), [1.15, 0.004, 0.35], [-Math.PI / 2, 0, 0], false, { dynamic: true });
   deskProps.add(lampGroup);
+
+  // M5.3B Group 1: non-shadow warm PointLight beneath the tilted lamp shade
+  const lampLight = new THREE.PointLight(0xffc478, 26, 11, 2);
+  lampLight.position.set(-5.55, 2.65, -4.35);
+  lampLight.castShadow = false;
+  scene.add(lampLight);
+  disposables.push(lampLight);
 
   // 2. Sculpted Headphones — FIXED Stage A Bug #3: cradle sits cleanly UNDER inner headband arch!
   const hpGroup = new THREE.Group();
@@ -1003,25 +1019,26 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
     new THREE.Vector2(0.32, 0.12), new THREE.Vector2(0, 0.12),
   ], 18)), matPropSlate);
   addMesh(cupGroup, trackGeo(new THREE.TorusGeometry(0.43, 0.04, 8, 22)), matPropCyan, [0, 0.95, 0], [Math.PI / 2, 0, 0]);
-  for (const [px0, pz0, rz, rx, pm, h] of [
-    [-0.12, 0.06, 0.24, -0.14, matPropAmber, 1.68], [0.14, -0.06, -0.20, 0.16, matPropCream, 1.56],
-    [0.02, 0.12, 0.08, 0.30, matPropTeal, 1.72], [-0.04, -0.12, -0.12, -0.26, matPropPlum, 1.52],
+  // Room accuracy fix: seat pencil bottoms at inner cup floor (y=0.14) while preserving visible tip heights
+  for (const [px0, pz0, rz, rx, pm, h, py] of [
+    [-0.12, 0.06, 0.24, -0.14, matPropAmber, 1.401, 0.814], [0.14, -0.06, -0.20, 0.16, matPropCream, 1.338, 0.787],
+    [0.02, 0.12, 0.08, 0.30, matPropTeal, 1.427, 0.819], [-0.04, -0.12, -0.12, -0.26, matPropPlum, 1.323, 0.775],
   ]) {
-    const pgGrp = new THREE.Group(); pgGrp.position.set(px0, 0.68, pz0); pgGrp.rotation.set(rx, 0, rz);
+    const pgGrp = new THREE.Group(); pgGrp.position.set(px0, py, pz0); pgGrp.rotation.set(rx, 0, rz);
     addMesh(pgGrp, trackGeo(new THREE.CylinderGeometry(0.055, 0.05, h, 8)), pm);
     addMesh(pgGrp, trackGeo(new THREE.ConeGeometry(0.055, 0.18, 8)), matPropCream, [0, h / 2 + 0.09, 0]);
     cupGroup.add(pgGrp);
   }
   deskProps.add(cupGroup);
 
-  // 5. Ruler, Eraser & Marker
+  // 5. Ruler, Eraser & Marker — Room accuracy fix: clear desk-sheet-c completely & align eraser sleeve
   const toolGroup = new THREE.Group();
-  toolGroup.position.set(-6.35, 0, 1.25);
-  toolGroup.rotation.y = 0.24;
-  addContactShadow(deskProps, -6.35, 0.002, 1.25, 2.8, 1.5, 0.24);
+  toolGroup.position.set(-7.02, 0, 1.48);
+  toolGroup.rotation.y = 0.04;
+  addContactShadow(deskProps, -7.02, 0.002, 1.48, 2.8, 1.5, 0.04);
   addRBox(toolGroup, 2.38, 0.04, 0.36, 0.012, matPropAmber, [0, 0.02, 0]);
-  addRBox(toolGroup, 0.56, 0.13, 0.32, 0.03, matPropCream, [0.95, 0.065, -0.45], [0, -0.35, 0]);
-  addRBox(toolGroup, 0.24, 0.14, 0.34, 0.025, matPropTeal, [0.80, 0.07, -0.39], [0, -0.35, 0]);
+  addRBox(toolGroup, 0.56, 0.13, 0.32, 0.03, matPropCream, [0.48, 0.065, -0.44], [0, -0.25, 0]);
+  addRBox(toolGroup, 0.24, 0.14, 0.34, 0.025, matPropTeal, [0.335, 0.07, -0.477], [0, -0.25, 0]);
   const marker = new THREE.Group(); marker.position.set(-0.3, 0.07, 0.42); marker.rotation.set(0, -0.18, Math.PI / 2);
   addMesh(marker, trackGeo(new THREE.CylinderGeometry(0.07, 0.07, 1.0, 10)), matPropCyan);
   addMesh(marker, trackGeo(new THREE.CylinderGeometry(0.076, 0.076, 0.32, 10)), matChassisDark, [0, 0.62, 0]);
@@ -1370,8 +1387,8 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   const loosePapers = [];
   for (const [i, s] of [
     { name: 'desk-sheet-under', pos: [-5.38, 0.008, -2.55], rotY:  0.18, w: 1.48, d: 1.92, mat: paperPlainMat, push: [-0.22, 0.16, -0.14], tilt: [ 0.08,  0.14] },
-    { name: 'desk-sheet-b',     pos: [-5.18, 0.018, -2.18], rotY: -0.12, w: 1.42, d: 1.84, mat: sheetBMat,     push: [-0.14, 0.24,  0.10], tilt: [-0.10,  0.18] },
-    { name: 'desk-sheet-c',     pos: [-5.28, 0.008,  0.95], rotY:  0.34, w: 1.38, d: 1.78, mat: sheetCMat,     push: [-0.25, 0.18,  0.18], tilt: [ 0.11, -0.12] },
+    { name: 'desk-sheet-b',     pos: [-5.18, 0.024, -2.18], rotY: -0.12, w: 1.42, d: 1.84, mat: sheetBMat,     push: [-0.14, 0.24,  0.10], tilt: [-0.10,  0.18] },
+    { name: 'desk-sheet-c',     pos: [-5.12, 0.008,  0.82], rotY:  0.22, w: 1.38, d: 1.78, mat: sheetCMat,     push: [-0.25, 0.18,  0.18], tilt: [ 0.11, -0.12] },
     { name: 'desk-sheet-a',     pos: [ 5.32, 0.008,  1.42], rotY: -0.24, w: 1.36, d: 1.66, mat: sheetAMat,     push: [ 0.24, 0.20,  0.15], tilt: [-0.09, -0.16] },
   ].entries()) {
     const m = addBox(deskProps, s.w, 0.016, s.d, s.mat, s.pos, [0, s.rotY, 0], false, { dynamic: true });
@@ -1498,9 +1515,10 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addMesh(monHead, trackGeo(new THREE.PlaneGeometry(4.8, 3.0)), monBackWashMat, [0, 0, -0.35], [0, Math.PI, 0], false, { dynamic: true });
   monitorGroup.add(monHead);
 
+  // M5.2C Group 2: Route cord cleanly past the rear desk edge (z=-6.80) before dropping behind desk
   const monCordCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.0, 1.50, -0.46), new THREE.Vector3(0.18, 0.72, -0.95),
-    new THREE.Vector3(0.32, 0.12, -1.65), new THREE.Vector3(0.38, -0.60, -2.45),
+    new THREE.Vector3(0.34, 0.14, -2.85), new THREE.Vector3(0.36, -0.65, -2.96),
   ]);
   addMesh(monitorGroup, trackGeo(new THREE.TubeGeometry(monCordCurve, 14, 0.048, 6, false)), matCord);
   deskProps.add(monitorGroup);
@@ -1539,13 +1557,20 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addSpeaker([3.35, 0, -5.55], -0.20);
   addSpeaker([8.65, 0, -3.55], -0.68);
 
+  // M5.3B Group 3 + room accuracy refinement: softened intensity & offset away from right wall to remove hotspot
+  const rightCornerFill = new THREE.PointLight(0x8284ff, 14, 11.0, 2);
+  rightCornerFill.position.set(9.8, 0.0, -0.2);
+  rightCornerFill.castShadow = false;
+  scene.add(rightCornerFill);
+  disposables.push(rightCornerFill);
+
   // 3. DIMENSIONAL MECHANICAL KEYBOARD (FIXED centered keycap grid & cleared mat tape!)
   const kbGroup = new THREE.Group();
   kbGroup.position.set(5.85, 0, -2.05);
   kbGroup.rotation.y = -0.28;
   addContactShadow(deskProps, 5.85, 0.002, -2.05, 2.95, 1.48, -0.28);
   const kbShape = new THREE.Shape();
-  kbShape.moveTo(-0.46, 0.0); kbShape.lineTo(0.46, 0.0); kbShape.lineTo(0.46, 0.09); kbShape.lineTo(-0.46, 0.17); kbShape.closePath();
+  kbShape.moveTo(-0.46, 0.0); kbShape.lineTo(0.46, 0.0); kbShape.lineTo(0.46, 0.17); kbShape.lineTo(-0.46, 0.09); kbShape.closePath();
   const kbGeo = trackGeo(new THREE.ExtrudeGeometry(kbShape, { depth: 2.34, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 2 }));
   kbGeo.rotateY(Math.PI / 2); kbGeo.translate(-1.17, 0.0, 0.0);
   addMesh(kbGroup, kbGeo, matChassisDark);
@@ -1598,8 +1623,11 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   const tabGroup = new THREE.Group();
   tabGroup.position.set(5.55, 0, -0.25); tabGroup.rotation.y = -0.22;
   addContactShadow(deskProps, 5.55, 0.002, -0.25, 2.25, 1.48, -0.22);
-  addRBox(tabGroup, 1.84, 0.09, 1.14, 0.03, matChassisDark, [0, 0.045, 0], [0.05, 0, 0]);
-  const tabSurf = new THREE.Group(); tabSurf.position.set(0, 0.09, 0); tabSurf.rotation.x = 0.05;
+  // Room accuracy fix: raise tilted tablet so front edge sits flush (y=0.000), add rear rubber feet, seat stylus flush
+  addRBox(tabGroup, 1.84, 0.09, 1.14, 0.03, matChassisDark, [0, 0.074, 0], [0.05, 0, 0]);
+  addRBox(tabGroup, 0.24, 0.054, 0.14, 0.012, matRubber, [-0.72, 0.027, -0.46]);
+  addRBox(tabGroup, 0.24, 0.054, 0.14, 0.012, matRubber, [ 0.72, 0.027, -0.46]);
+  const tabSurf = new THREE.Group(); tabSurf.position.set(0, 0.119, 0); tabSurf.rotation.x = 0.05;
   const tabFrame = new THREE.Group();
   tabFrame.position.set(0.08, 0.006, 0);
   tabFrame.rotation.x = -Math.PI / 2; // lay bezel FLAT on tablet surface!
@@ -1608,7 +1636,7 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addBox(tabSurf, 1.32, 0.012, 0.80, mStd('#111836', { roughness: 0.20, metalness: 0.14, envMapIntensity: 0.65 }), [0.08, 0.006, 0]);
   for (let b = 0; b < 4; b++) addRBox(tabSurf, 0.09, 0.03, 0.12, 0.01, b === 0 ? matPropCyan : matPropSlate, [-0.74, 0.016, -0.27 + b * 0.18]);
   tabGroup.add(tabSurf);
-  const stylus = new THREE.Group(); stylus.position.set(0.18, 0.145, 0.12); stylus.rotation.set(0.05, -0.58, Math.PI / 2);
+  const stylus = new THREE.Group(); stylus.position.set(0.18, 0.161, 0.12); stylus.rotation.set(0.05, -0.58, Math.PI / 2);
   addMesh(stylus, trackGeo(new THREE.CylinderGeometry(0.034, 0.038, 1.05, 10)), matPropCyan);
   addMesh(stylus, trackGeo(new THREE.ConeGeometry(0.036, 0.14, 10)), matMetal, [0, -0.59, 0], [Math.PI, 0, 0]);
   tabGroup.add(stylus);
@@ -1631,10 +1659,10 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   // --- E. Foreground Floor Layer ---
   const rugCanvas = document.createElement('canvas'); rugCanvas.width = 320; rugCanvas.height = 200;
   const rx = rugCanvas.getContext('2d');
-  rx.fillStyle = '#1b163b'; rx.fillRect(0, 0, 320, 200);
-  rx.strokeStyle = '#3b2e7a'; rx.lineWidth = 12; rx.strokeRect(12, 12, 296, 176);
-  rx.strokeStyle = '#00cbe6'; rx.lineWidth = 5; rx.strokeRect(28, 28, 264, 144);
-  rx.fillStyle = '#29225e';
+  rx.fillStyle = '#1f1942'; rx.fillRect(0, 0, 320, 200);
+  rx.strokeStyle = '#392d6e'; rx.lineWidth = 12; rx.strokeRect(12, 12, 296, 176);
+  rx.strokeStyle = '#246078'; rx.lineWidth = 5; rx.strokeRect(28, 28, 264, 144);
+  rx.fillStyle = '#2a2257';
   rx.beginPath(); rx.moveTo(48, 152); rx.lineTo(160, 44); rx.lineTo(272, 152); rx.closePath(); rx.fill();
   drawHalftoneCorner(rx, 320, 200, 45, 14, 3.0, 'rgba(10, 8, 24, 0.35)', 70);
   const rugTex = trackTex(new THREE.CanvasTexture(rugCanvas)); rugTex.colorSpace = THREE.SRGBColorSpace;
@@ -1656,15 +1684,19 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addRBox(chairGroup, 2.20, 0.14, 0.36, 0.06, matPropAmber, [0, 4.18, -1.16], [-0.14, 0, 0]);
   roomGroup.add(chairGroup);
 
-  const bagGroup = new THREE.Group(); bagGroup.position.set(8.8, floorY, 2.2); bagGroup.rotation.set(-0.18, -0.52, -0.06);
+  // M5.2C Group 4: Ground backpack evenly on floor/rug, lift handle contrast (matPropSlate), add visible left side pocket
+  const bagGroup = new THREE.Group(); bagGroup.position.set(8.8, floorY, 2.2); bagGroup.rotation.set(-0.04, -0.52, -0.02);
   addContactShadow(roomGroup, 8.8, floorY + 0.026, 2.2, 2.7, 2.0);
   addRBox(bagGroup, 1.56, 2.16, 0.90, 0.22, matPropTeal, [0, 1.12, 0]);
   addRBox(bagGroup, 1.24, 0.98, 0.38, 0.14, matPropAmber, [0, 0.68, 0.48]);
   addRBox(bagGroup, 0.92, 0.10, 0.12, 0.04, matPropCyan, [0, 1.14, 0.66]);
-  addMesh(bagGroup, trackGeo(new THREE.TorusGeometry(0.24, 0.06, 8, 14, Math.PI)), matChassisDark, [0, 2.20, -0.10]);
+  addRBox(bagGroup, 0.22, 0.78, 0.54, 0.08, matPropSlate, [-0.80, 0.72, 0.04]);
+  addMesh(bagGroup, trackGeo(new THREE.TorusGeometry(0.24, 0.06, 8, 14, Math.PI)), matPropSlate, [0, 2.20, -0.10]);
   roomGroup.add(bagGroup);
 
-  const boardGroup = new THREE.Group(); boardGroup.position.set(wallRightX - 0.65, floorY, 1.8); boardGroup.rotation.set(0.05, -0.10, 0.16);
+  // M5.2C Group 1: Lean skateboard top into right wall (x=12.50) with tail bevel flush on floor & contact shadow
+  const boardGroup = new THREE.Group(); boardGroup.position.set(wallRightX - 0.67, floorY + 0.048, 1.8); boardGroup.rotation.set(0.05, -0.10, -0.16);
+  addContactShadow(roomGroup, 11.90, floorY + 0.026, 1.82, 1.08, 1.65, -0.10);
   const deckShape = new THREE.Shape();
   deckShape.moveTo(-0.08, -1.85); deckShape.quadraticCurveTo(0.08, -1.55, 0.06, -1.15); deckShape.lineTo(0.06, 1.15);
   deckShape.quadraticCurveTo(0.08, 1.55, -0.08, 1.85); deckShape.lineTo(-0.18, 1.80); deckShape.quadraticCurveTo(-0.02, 1.50, -0.04, 1.15);
@@ -2465,11 +2497,29 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addRBox(shelf1, 6.65, 0.28, 1.28, 0.04, matSoffit, [0, 0, 0]);
   addRBox(shelf1, 0.22, 0.78, 0.90, 0.03, matTrimDark, [-2.4, -0.50, -0.16], [0.22, 0, 0]);
   addRBox(shelf1, 0.22, 0.78, 0.90, 0.03, matTrimDark, [ 2.4, -0.50, -0.16], [0.22, 0, 0]);
-  addRBox(shelf1, 0.36, 1.56, 0.96, 0.03, matPropTeal,  [-2.55, 0.90, 0], [0, 0, 0.05]);
-  addRBox(shelf1, 0.44, 1.82, 0.98, 0.03, matPropPlum,  [-2.10, 1.04, 0], [0, 0, 0.03]);
-  addRBox(shelf1, 0.32, 1.44, 0.92, 0.03, matPropAmber, [-1.68, 0.84, 0], [0, 0, -0.06]);
-  addRBox(shelf1, 0.38, 1.66, 0.96, 0.03, matPropSlate, [-1.18, 0.95, 0], [0, 0, -0.14]);
-  addLayeredFrame(shelf1, [0.35, 0.68, -0.32], [0, 0.12, -0.04], 0.90, 0.90, {
+  // M5.2C Group 3: Upright hardcover books with visible cream page blocks & spine bands (matching desk stack construction)
+  const addShelfBook = (w, h, d, coverMat, pos, rotZ, bandMat = matPropCream) => {
+    const bk = new THREE.Group();
+    bk.position.set(pos[0], pos[1], pos[2]);
+    bk.rotation.z = rotZ;
+    const covT = 0.044;
+    addRBox(bk, covT, h, d, 0.012, coverMat, [-(w - covT) / 2, 0, 0]);
+    addRBox(bk, covT, h, d, 0.012, coverMat, [ (w - covT) / 2, 0, 0]);
+    addRBox(bk, w, h, covT, 0.012, coverMat, [0, 0, (d - covT) / 2]);
+    addBox(bk, w - covT * 2 + 0.01, h - 0.08, d - covT - 0.03, matPropCream, [0, -0.01, -covT / 2 + 0.005]);
+    addBox(bk, w - 0.01, 0.055, 0.018, bandMat, [0,  h / 2 - 0.24, d / 2 + 0.006]);
+    addBox(bk, w - 0.01, 0.055, 0.018, bandMat, [0, -h / 2 + 0.24, d / 2 + 0.006]);
+    shelf1.add(bk);
+  };
+  addShelfBook(0.36, 1.56, 0.96, matPropTeal,  [-2.55, 0.92, 0],  0.05, matPropCream);
+  addShelfBook(0.44, 1.82, 0.98, matPropPlum,  [-2.10, 1.05, 0],  0.03, matPropCream);
+  addShelfBook(0.32, 1.44, 0.92, matPropAmber, [-1.68, 0.86, 0], -0.06, matTrimDark);
+  addShelfBook(0.38, 1.66, 0.96, matPropSlate, [-1.18, 0.97, 0], -0.14, matPropCream);
+  // L-shaped metal bookend seated under & supporting the leaning slate book (exact top contact at x=-0.938, y=1.32)
+  addBox(shelf1, 0.42, 0.04, 0.68, matTrimDark, [-1.08, 0.16, 0.0]);
+  addBox(shelf1, 0.056, 1.18, 0.68, matMetal,   [-0.91, 0.73, 0.0]);
+  addBox(shelf1, 0.08, 0.03, 0.70, matTrimDark, [-0.91, 1.32, 0.0]);
+  addLayeredFrame(shelf1, [0.35, 0.665, -0.32], [0, 0.12, -0.04], 0.90, 0.90, {
     name: 'frame-shelf-emblem',
     matBorder: 0.08,
     frameW: 0.075,
@@ -2486,10 +2536,28 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   }
   roomGroup.add(shelf1);
 
-  const shelf2 = new THREE.Group(); shelf2.position.set(7.85, 7.65, wallZ + 0.58); shelf2.rotation.z = -0.025;
+  // M5.2C Group 3: Flush shelf2 with matching brackets, lidded archival box & art-supply caddy
+  const shelf2 = new THREE.Group(); shelf2.position.set(7.85, 7.65, wallZ + 0.54); shelf2.rotation.z = -0.025;
   addRBox(shelf2, 3.2, 0.24, 1.08, 0.04, matSoffit, [0, 0, 0]);
-  addRBox(shelf2, 0.95, 0.62, 0.78, 0.05, matPropTeal, [-0.65, 0.42, 0]);
-  addRBox(shelf2, 0.78, 0.92, 0.74, 0.05, matPropCyan, [0.58, 0.56, 0], [0, 0.18, 0]);
+  addRBox(shelf2, 0.18, 0.64, 0.78, 0.03, matTrimDark, [-1.05, -0.43, -0.18], [0.22, 0, 0]);
+  addRBox(shelf2, 0.18, 0.64, 0.78, 0.03, matTrimDark, [ 1.05, -0.43, -0.18], [0.22, 0, 0]);
+  // Lidded archival storage box (teal body, overhanging slate lid, dark seam, front ivory label & metal pull)
+  addRBox(shelf2, 0.98, 0.50, 0.74, 0.03, matPropTeal, [-0.66, 0.37, 0.02]);
+  addBox(shelf2,  1.00, 0.028, 0.76, matTrimDark, [-0.66, 0.60, 0.02]);
+  addRBox(shelf2, 1.04, 0.13, 0.80, 0.03, matChassisDark, [-0.66, 0.675, 0.02]);
+  addBox(shelf2,  0.38, 0.17, 0.022, matPropCream, [-0.66, 0.36, 0.398]);
+  addBox(shelf2,  0.16, 0.042, 0.028, matMetal,    [-0.66, 0.49, 0.402]);
+  // Compact two-tier art-supply organizer caddy (slate tray, rolled paper tube, cyan/amber canister & mini pad)
+  const caddy = new THREE.Group(); caddy.position.set(0.62, 0.12, 0.04); caddy.rotation.y = 0.18;
+  addRBox(caddy, 0.86, 0.24, 0.66, 0.025, matPropSlate, [0, 0.12, 0]);
+  addRBox(caddy, 0.86, 0.50, 0.32, 0.025, matPropSlate, [0, 0.25, -0.17]);
+  addBox(caddy,  0.78, 0.02, 0.28, matTrimDark, [0, 0.24, 0.15]);
+  addBox(caddy,  0.86, 0.055, 0.02, matPropCyan, [0, 0.15, 0.335]);
+  addMesh(caddy, trackGeo(new THREE.CylinderGeometry(0.10, 0.10, 0.86, 12)), matPropCream, [-0.21, 0.56, -0.16], [0, 0, -0.12]);
+  addMesh(caddy, trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.56, 12)), matPropCyan,  [ 0.19, 0.41, -0.15]);
+  addMesh(caddy, trackGeo(new THREE.CylinderGeometry(0.118, 0.118, 0.07, 12)), matPropAmber, [0.19, 0.71, -0.15]);
+  addRBox(caddy, 0.42, 0.34, 0.08, 0.015, matPropTeal, [-0.06, 0.40, 0.16], [-0.14, 0, 0.04]);
+  shelf2.add(caddy);
   roomGroup.add(shelf2);
 
   // Pinboard with curved thin paper sheets and proper stem pushpins
@@ -2557,7 +2625,8 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
   addMesh(roomGroup, trackGeo(new THREE.PlaneGeometry(5.8, 2.3)), matVioletWash, [0.15, 6.15, wallZ + 0.02], [0, 0, 0], false, { dynamic: true });
   roomGroup.add(memoGroup);
 
-  const clockGroup = new THREE.Group(); clockGroup.position.set(2.35, 7.75, wallZ + 0.10);
+  // Room accuracy fix: shift clock clear of shelf1 teal book1 (0.26u margin, clears memo & soffit)
+  const clockGroup = new THREE.Group(); clockGroup.position.set(2.08, 7.98, wallZ + 0.10);
   addMesh(clockGroup, trackGeo(new THREE.CylinderGeometry(0.72, 0.72, 0.16, 24)), matTrimDark, [0, 0, 0], [Math.PI / 2, 0, 0]);
   addMesh(clockGroup, trackGeo(new THREE.TorusGeometry(0.64, 0.075, 10, 26)), matSoffit, [0, 0, 0.08]);
   addMesh(clockGroup, trackGeo(new THREE.CircleGeometry(0.58, 24)), matPropSlate, [0, 0, 0.04]);
@@ -2589,14 +2658,180 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
     : null;
 
   // Existing poster slots preserved in place (frames, mats, glass & physical depth unchanged)
-  addFramedPoster(roomGroup, [4.55, 2.75, wallZ + 0.02], [0, 0, -0.032], 2.25, 2.95, { name: 'frame-tech-creative',  drawFn: drawPosterSky });
-  addFramedPoster(roomGroup, [8.15, 3.05, wallZ + 0.02], [0, 0,  0.045], 2.05, 2.25, { name: 'frame-ambient-back',   drawFn: drawPosterWave });
+  // M5.2C Group 2: Separate back-wall artwork from the monitor/speaker silhouettes (preserving artwork, frames & materials)
+  addFramedPoster(roomGroup, [4.85, 4.32, wallZ + 0.02], [0, 0, -0.032], 1.28, 1.68, { name: 'frame-tech-creative', matBorder: 0.10, frameW: 0.11, drawFn: drawPosterSky });
+  addFramedPoster(roomGroup, [10.75, 4.48, wallZ + 0.02], [0, 0,  0.045], 1.80, 2.00, { name: 'frame-ambient-back',  drawFn: drawPosterWave });
   addFramedPoster(roomGroup, [wallRightX - 0.02, 3.7, -2.4], [0, -Math.PI / 2,  0.03], 2.8, 3.9, { name: 'frame-yuvaan-hero',    ...ROOM_ART_MANIFEST['frame-yuvaan-hero'], ...(heroPreviewUrl ? { url: heroPreviewUrl } : {}) });
   addFramedPoster(roomGroup, [wallRightX - 0.02, 3.5,  3.8], [0, -Math.PI / 2, -0.04], 2.6, 3.5, { name: 'frame-pop-secondary',  ...ROOM_ART_MANIFEST['frame-pop-secondary'] });
-  const pegGrp = new THREE.Group(); pegGrp.position.set(wallRightX - 0.08, 1.55, 0.8); pegGrp.rotation.y = -Math.PI / 2;
-  addRBox(pegGrp, 2.6, 1.9, 0.12, 0.04, mToon('#302863'), [0, 0, 0]);
-  addRBox(pegGrp, 1.15, 0.16, 0.12, 0.03, matPropCyan, [-0.55, 0.42, 0.12], [0, 0, 0.12]);
-  addRBox(pegGrp, 0.18, 1.12, 0.12, 0.03, matPropSlate, [0.55, -0.10, 0.12], [0, 0, -0.10]);
+  // M5.3C Group 2A: Physical framed artist's pegboard (floating clear of chair rail y=0.77..1.03 on 4 metal standoffs)
+  const pegW = 2.46, pegH = 1.76, pegBoardD = 0.09, pegFrameW = 0.07;
+  const pegCanvas = document.createElement('canvas'); pegCanvas.width = 512; pegCanvas.height = 384;
+  const pegCtx = pegCanvas.getContext('2d');
+  const pegBg = pegCtx.createLinearGradient(0, 0, 0, 384);
+  pegBg.addColorStop(0, '#27214f');
+  pegBg.addColorStop(1, '#1c1738');
+  pegCtx.fillStyle = pegBg;
+  pegCtx.fillRect(0, 0, 512, 384);
+  // Subtle recessed inner-border shadow vignette (keeps board seated inside the stepped frame)
+  const pegEdgeL = pegCtx.createLinearGradient(0, 0, 18, 0);
+  pegEdgeL.addColorStop(0, 'rgba(7,5,18,0.52)'); pegEdgeL.addColorStop(1, 'rgba(7,5,18,0)');
+  pegCtx.fillStyle = pegEdgeL; pegCtx.fillRect(0, 0, 18, 384);
+  const pegEdgeR = pegCtx.createLinearGradient(512, 0, 494, 0);
+  pegEdgeR.addColorStop(0, 'rgba(7,5,18,0.52)'); pegEdgeR.addColorStop(1, 'rgba(7,5,18,0)');
+  pegCtx.fillStyle = pegEdgeR; pegCtx.fillRect(494, 0, 18, 384);
+  const pegEdgeT = pegCtx.createLinearGradient(0, 0, 0, 18);
+  pegEdgeT.addColorStop(0, 'rgba(7,5,18,0.56)'); pegEdgeT.addColorStop(1, 'rgba(7,5,18,0)');
+  pegCtx.fillStyle = pegEdgeT; pegCtx.fillRect(0, 0, 512, 18);
+  const pegEdgeB = pegCtx.createLinearGradient(0, 384, 0, 368);
+  pegEdgeB.addColorStop(0, 'rgba(7,5,18,0.34)'); pegEdgeB.addColorStop(1, 'rgba(7,5,18,0)');
+  pegCtx.fillStyle = pegEdgeB; pegCtx.fillRect(0, 368, 512, 16);
+  // 14 x 10 regular perforation grid (aspect-compensated radii render true circles on 2.46 x 1.76)
+  const pegCols = 14, pegRows = 10;
+  const pegPadX = 32, pegPadY = 30;
+  const pegStepX = (512 - pegPadX * 2) / (pegCols - 1);
+  const pegStepY = (384 - pegPadY * 2) / (pegRows - 1);
+  const pegRy = 5.4, pegRx = pegRy * ((pegH / 384) / (pegW / 512));
+  for (let r = 0; r < pegRows; r++) {
+    for (let c = 0; c < pegCols; c++) {
+      const hx = pegPadX + c * pegStepX;
+      const hy = pegPadY + r * pegStepY;
+      // Subtle lower-rim specular catch (board lip illuminated from above)
+      pegCtx.fillStyle = 'rgba(154,148,220,0.28)';
+      pegCtx.beginPath(); pegCtx.ellipse(hx, hy + 1.3, pegRx + 0.6, pegRy + 0.4, 0, 0, Math.PI * 2); pegCtx.fill();
+      // Recessed dark perforation
+      pegCtx.fillStyle = '#0e0b22';
+      pegCtx.beginPath(); pegCtx.ellipse(hx, hy, pegRx, pegRy, 0, 0, Math.PI * 2); pegCtx.fill();
+      // Deeper upper inner shadow arc inside the hole
+      pegCtx.fillStyle = '#080615';
+      pegCtx.beginPath(); pegCtx.ellipse(hx, hy - 0.9, pegRx * 0.78, pegRy * 0.72, 0, 0, Math.PI * 2); pegCtx.fill();
+    }
+  }
+  const pegTex = trackTex(new THREE.CanvasTexture(pegCanvas));
+  pegTex.colorSpace = THREE.SRGBColorSpace;
+  pegTex.wrapS = THREE.ClampToEdgeWrapping;
+  pegTex.wrapT = THREE.ClampToEdgeWrapping;
+  pegTex.minFilter = THREE.LinearMipmapLinearFilter;
+  pegTex.magFilter = THREE.LinearFilter;
+  pegTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+  const pegGrp = new THREE.Group();
+  pegGrp.name = 'pegboard';
+  pegGrp.position.set(wallRightX - 0.22, 2.05, 0.8);
+  pegGrp.rotation.y = -Math.PI / 2;
+  // Backing panel (0.09 thick; world x ∈ [12.25, 12.34], seated flush on standoffs at x=12.34)
+  addBox(pegGrp, pegW, pegH, pegBoardD, mToon('#ffffff', { map: pegTex }), [0, 0, -0.015]);
+  // Outer perimeter frame (2.60 x 1.90 outer footprint; world x ∈ [12.22, 12.34], y ∈ [1.10, 3.00], z ∈ [-0.50, 2.10])
+  addFrame4(pegGrp, pegW, pegH, pegFrameW, 0.12, 0.06, matTrimDark);
+  // Stepped raised front lip highlight (world x ∈ [12.198, 12.220], framing recessed pegboard bay)
+  addFrame4(pegGrp, pegW, pegH, 0.036, 0.022, 0.082, matFrameLip);
+  // Four corner metal standoffs bridging board back (x=12.34) flush to right wall (x=12.50)
+  const pegStandoffGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.052, 0.16, 12));
+  for (const sx of [-1.10, 1.10]) {
+    for (const sy of [-0.74, 0.74]) {
+      addMesh(pegGrp, pegStandoffGeo, matMetal, [sx, sy, -0.14], [Math.PI / 2, 0, 0]);
+    }
+  }
+
+  // M5.3C Group 2B: Artist tools & hooks anchored directly to the 14×10 hole grid (board front face = local z +0.030)
+  const pegHoleX = (c) => ((pegPadX + c * pegStepX) / 512 - 0.5) * pegW;
+  const pegHoleY = (r) => (0.5 - (pegPadY + r * pegStepY) / 384) * pegH;
+  const pegFrontZ = pegBoardD / 2 - 0.015; // exact +0.030 front face of backing panel
+  const pegFlangeGeo = trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 8));
+  const pegTipGeo = trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.056, 8));
+  const addPegHook = (c, r, armLen = 0.085) => {
+    const hx = pegHoleX(c), hy = pegHoleY(r);
+    addMesh(pegGrp, pegFlangeGeo, matMetal, [hx, hy, pegFrontZ + 0.006], [Math.PI / 2, 0, 0]);
+    const shaftGeo = trackGeo(new THREE.CylinderGeometry(0.015, 0.015, armLen + 0.012, 8));
+    addMesh(pegGrp, shaftGeo, matMetal, [hx, hy, pegFrontZ + armLen / 2 - 0.004], [Math.PI / 2, 0, 0]);
+    addMesh(pegGrp, pegTipGeo, matMetal, [hx, hy + 0.020, pegFrontZ + armLen]);
+    return { hx, hy };
+  };
+
+  // 1. Hanging ruler — upper-left (1.12 × 0.16 × 0.03, real hanging hole on peg (1, 2), gentle droop tilt)
+  const rulerPeg = addPegHook(1, 2, 0.085);
+  const rulerGrp = new THREE.Group();
+  rulerGrp.position.set(rulerPeg.hx, rulerPeg.hy, pegFrontZ + 0.042);
+  rulerGrp.rotation.z = -0.055;
+  const rulerShape = new THREE.Shape();
+  rulerShape.moveTo(-0.07, -0.08);
+  rulerShape.lineTo( 1.05, -0.08);
+  rulerShape.lineTo( 1.05,  0.08);
+  rulerShape.lineTo(-0.07,  0.08);
+  rulerShape.closePath();
+  const rulerHole = new THREE.Path();
+  rulerHole.absarc(0, 0, 0.028, 0, Math.PI * 2, true);
+  rulerShape.holes.push(rulerHole);
+  const rulerGeo = trackGeo(new THREE.ExtrudeGeometry(rulerShape, { depth: 0.030, bevelEnabled: false }));
+  rulerGeo.translate(0, 0, -0.015);
+  addMesh(rulerGrp, rulerGeo, matPropAmber);
+  // Crisp graduation ticks along top edge (visible at desktop & ?inspect=posters distance)
+  for (let t = 0; t < 9; t++) {
+    const isMajor = (t % 4 === 0);
+    const th = isMajor ? 0.082 : 0.052;
+    addBox(rulerGrp, 0.018, th, 0.008, matTrimDark, [0.10 + t * 0.11, 0.08 - th / 2, 0.017]);
+  }
+  pegGrp.add(rulerGrp);
+
+  // 2. Drafting set-square — upper-right (0.68 × 0.88 × 0.03, genuine inner triangular cutout hanging on peg (10, 2))
+  const triPeg = addPegHook(10, 2, 0.085);
+  const triShape = new THREE.Shape();
+  triShape.moveTo(-0.16,  0.36);
+  triShape.lineTo(-0.16, -0.52);
+  triShape.lineTo( 0.52, -0.52);
+  triShape.closePath();
+  const triCutout = new THREE.Path();
+  triCutout.moveTo(-0.04,  0.07);
+  triCutout.lineTo( 0.30, -0.40);
+  triCutout.lineTo(-0.04, -0.40);
+  triCutout.closePath();
+  triShape.holes.push(triCutout);
+  const triGeo = trackGeo(new THREE.ExtrudeGeometry(triShape, { depth: 0.030, bevelEnabled: false }));
+  triGeo.translate(0, 0, -0.015);
+  addMesh(pegGrp, triGeo, matPropCyan, [triPeg.hx, triPeg.hy, pegFrontZ + 0.042]);
+
+  // 3. Mini hollow storage tray — lower-left (1.04 × 0.12 × 0.24, anchored by 2 metal clips at holes (1, 7) & (5, 7))
+  const trayX = pegHoleX(3), trayBotY = -0.60, trayD = 0.24, trayW = 1.04;
+  const clipL = addPegHook(1, 7, 0.024);
+  const clipR = addPegHook(5, 7, 0.024);
+  // Tray floor, raised back mounting plate (reaches up to clips at y=-0.412), front lip, left & right walls
+  addBox(pegGrp, trayW, 0.030, trayD, matPropSlate, [trayX, trayBotY + 0.015, pegFrontZ + trayD / 2]);
+  addBox(pegGrp, trayW, 0.215, 0.030, matTrimDark, [trayX, trayBotY + 0.1075, pegFrontZ + 0.015]);
+  addBox(pegGrp, trayW, 0.105, 0.025, matPropSlate, [trayX, trayBotY + 0.0675, pegFrontZ + trayD - 0.0125]);
+  addBox(pegGrp, 0.028, 0.105, trayD - 0.030, matPropSlate, [trayX - trayW / 2 + 0.014, trayBotY + 0.0675, pegFrontZ + 0.015 + (trayD - 0.030) / 2]);
+  addBox(pegGrp, 0.028, 0.105, trayD - 0.030, matPropSlate, [trayX + trayW / 2 - 0.014, trayBotY + 0.0675, pegFrontZ + 0.015 + (trayD - 0.030) / 2]);
+  // Visual rivet caps clamping the raised back strip to holes (1, 7) & (5, 7)
+  addMesh(pegGrp, pegFlangeGeo, matMetal, [clipL.hx, clipL.hy, pegFrontZ + 0.034], [Math.PI / 2, 0, 0]);
+  addMesh(pegGrp, pegFlangeGeo, matMetal, [clipR.hx, clipR.hy, pegFrontZ + 0.034], [Math.PI / 2, 0, 0]);
+  // Two upright tools seated on inner tray floor (y = trayBotY + 0.030 = -0.570)
+  const trayFloorY = trayBotY + 0.030;
+  const markerGrp = new THREE.Group();
+  markerGrp.position.set(trayX - 0.24, trayFloorY, pegFrontZ + 0.125);
+  markerGrp.rotation.z = 0.16;
+  addMesh(markerGrp, trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.44, 10)), matPropCream, [0, 0.22, 0]);
+  addMesh(markerGrp, trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.14, 10)), matPropCyan, [0, 0.51, 0]);
+  pegGrp.add(markerGrp);
+  const brushGrp = new THREE.Group();
+  brushGrp.position.set(trayX + 0.16, trayFloorY, pegFrontZ + 0.115);
+  brushGrp.rotation.z = -0.19;
+  addMesh(brushGrp, trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.48, 10)), matPropAmber, [0, 0.24, 0]);
+  addMesh(brushGrp, trackGeo(new THREE.CylinderGeometry(0.024, 0.022, 0.09, 10)), matMetal, [0, 0.525, 0]);
+  addMesh(brushGrp, trackGeo(new THREE.ConeGeometry(0.021, 0.085, 8)), matTrimDark, [0, 0.612, 0]);
+  pegGrp.add(brushGrp);
+
+  // 4. Masking tape roll — lower-right (outer r = 0.195, tube r = 0.055, inner opening r = 0.085 resting on peg (10, 7))
+  const tapePeg = addPegHook(10, 7, 0.132);
+  addMesh(
+    pegGrp,
+    trackGeo(new THREE.TorusGeometry(0.140, 0.055, 10, 22)),
+    matPropCream,
+    [tapePeg.hx, tapePeg.hy - 0.070, pegFrontZ + 0.066],
+  );
+
+  // 5. Three spare empty L-hooks (deliberately sparse; leaves most perforations open)
+  addPegHook(12, 2, 0.078);
+  addPegHook(7, 4, 0.078);
+  addPegHook(12, 7, 0.078);
+
   roomGroup.add(pegGrp);
   addFramedPoster(roomGroup, [wallLeftX + 0.02, 3.6, -1.6], [0, Math.PI / 2, -0.025], 2.6, 3.6, { name: 'frame-left-secondary', ...ROOM_ART_MANIFEST['frame-left-secondary'] });
 
@@ -2883,6 +3118,9 @@ export function createEnvironment({ scene, camera, renderer, config, isMobile })
     if (deskRubber) scene.remove(deskRubber);
     if (matShadowDecal) scene.remove(matShadowDecal);
     if (roomGroup) scene.remove(roomGroup);
+    if (rightCornerFill) scene.remove(rightCornerFill);
+    if (windowFillLight) scene.remove(windowFillLight);
+    if (lampLight) scene.remove(lampLight);
     for (const b of beams) scene.remove(b.mesh);
     if (sparks) scene.remove(sparks);
     if (burstPoints) scene.remove(burstPoints);
